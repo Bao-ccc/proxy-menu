@@ -1002,7 +1002,7 @@ show_nodes() {
   fi
   if proto_exists ssh; then
     local p; p="$(jq -c .protocols.ssh "$PM_STATE")"
-    links+=("ssh://$(jq -r .username <<<"$p"):$(jq -r .password <<<"$p")@${v4}:$(jq -r .port <<<"$p")#PM-SSH")
+    links+=("ssh://$(jq -r .username <<<"$p"):$(jq -r .password <<<"$p")@${v4}:$(jq -r .port <<<"$p")#PM-SSH（Rift 不解析 ssh:// 链接，请在 Rift 里新建 SSH 节点手动填服务器/端口/用户名/密码）")
   fi
   if proto_exists shadowtls; then
     local p; p="$(jq -c .protocols.shadowtls "$PM_STATE")"
@@ -1019,6 +1019,10 @@ show_nodes() {
   if proto_exists naive; then
     local p; p="$(jq -c .protocols.naive "$PM_STATE")"
     links+=("naive+https://$(jq -r .username <<<"$p"):$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")#PM-Naive")
+  fi
+  if proto_exists masque; then
+    local p; p="$(jq -c .protocols.masque "$PM_STATE")"
+    links+=("masque://$(jq -r .username <<<"$p"):$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&allowInsecure=${ins}#PM-MASQUE")
   fi
 
   local l; for l in "${links[@]:-}"; do [[ -n "$l" ]] && echo "$l"; done
