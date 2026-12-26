@@ -898,6 +898,7 @@ gen_sudoku_config() {
     listen:(":" + ($p.port|tostring)),
     "private-key":$p.server_private,
     users:[{alias:"user", key:$p.credential}],
+    httpht:{enable:true},
     fallback:"127.0.0.1:80"}' >"$PM_HOME/sudoku.json"
   chmod 600 "$PM_HOME/sudoku.json"
 }
@@ -1044,7 +1045,8 @@ EOF
   if proto_exists sudoku; then
     local sp; sp="$(jq -c .protocols.sudoku "$PM_STATE")"
     local payload
-    echo "Sudoku v2: sudoku://$(jq -r .user_private <<<"$sp")@$host:$(jq -r .port <<<"$sp")?server_key=$(jq -r .server_public <<<"$sp")&httpmask_disable=true#PM-Sudoku"
+    echo "Sudoku v2（无伪装）: sudoku://$(jq -r .user_private <<<"$sp")@$host:$(jq -r .port <<<"$sp")?server_key=$(jq -r .server_public <<<"$sp")&httpmask_disable=true#PM-Sudoku"
+    echo "Sudoku v2（HTTP 伪装）: sudoku://$(jq -r .user_private <<<"$sp")@$host:$(jq -r .port <<<"$sp")?server_key=$(jq -r .server_public <<<"$sp")&httpmask_disable=false#PM-Sudoku-HTTP"
     echo "  服务器 $host  端口 $(jq -r .port <<<"$sp")  表格类型 prefer_ascii  填充率 0  UDP on"
   fi
 
@@ -1237,6 +1239,9 @@ EOF
     server-key: "$(jq -r .server_public <<<"$sp")"
     table-type: prefer_ascii
     padding-rate: 0
+    # 服务端同端口同时接受无伪装与 HTTP 伪装；开伪装加下面两行：
+    # httpmask:
+    #   disable: false
 EOF
   fi
   proto_exists naive && warn "Naive 的 mihomo 不支持，请用分享链接导入 sing-box 系客户端（Rift 等）"
