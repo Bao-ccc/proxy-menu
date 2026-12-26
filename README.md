@@ -63,8 +63,10 @@ chmod +x proxy-menu.sh
   与已有 x-ui 并存互不干扰。14 个经手机 Rift 实测连接有流量：
   VLESS-Vision、VLESS-XHTTP、VMess、Trojan、Shadowsocks、SOCKS、HTTP、
   ShadowTLS、AnyTLS、Hysteria2、TUIC、Snell、Naive、Sudoku v2。
-- SSH、WireGuard、MASQUE 服务端运行正常，未做客户端实测
-  （无分享链接导入，MASQUE 需客户端支持 endpoints 片段）。
+- SSH、WireGuard、MASQUE 经 sing-box 客户端（ssh 出站 / wireguard 与
+  masque-client 端点）实测出口 IP 正确。17 个协议全部验证通过。
+  实测发现并修复：无 IPv6 机器上 SSH 独立实例只监听 [::] 导致 IPv4
+  连不上，已改为默认双栈监听。
 - 生成的 singbox.json 经官方 sing-box 1.15.0-beta.6 `check` 校验通过；
   xray.json 经官方 Xray `run -test` 校验通过。
   新版核心若改配置字段，更新菜单的失败回滚会兜底。

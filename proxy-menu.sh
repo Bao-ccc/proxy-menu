@@ -725,7 +725,6 @@ apply_all() {
     mkdir -p /run/sshd
     cat >"$PM_HOME/sshd_config" <<EOF
 Port $sport
-ListenAddress ::
 HostKey $PM_HOME/ssh_host_ed25519_key
 PasswordAuthentication yes
 PubkeyAuthentication yes
