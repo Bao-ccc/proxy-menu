@@ -1,0 +1,72 @@
+# proxy-menu — VPS 多协议菜单式安装脚本（自用）
+
+菜单选装、端口随机或自填、证书自动申请续期、伪装目标候选池实测。
+参考 yonggekkk/sing-box-yg、fscarmen/sing-box、233boy 的做法整合，不 fork 核心。
+
+## 架构
+
+- **sing-box 是主力核心**，与手机客户端 Rift 同核。版本不写死：安装/更新时
+  自动取 GitHub 最新 release（含 beta，追更友好），API 失败才用兜底版本；
+  也可 `SINGBOX_VERSION=x.y.z ./proxy-menu.sh` 指定某版。Xray 同理。
+  原生入站：VLESS（REALITY+Vision）、VMess、Trojan、Shadowsocks、SOCKS、
+  HTTP、ShadowTLS、AnyTLS、Hysteria2、TUIC、Naive。
+- **Xray 只在选 VLESS-XHTTP 时才装**（自动取最新稳定版）：官方 sing-box 不支持
+  XHTTP 传输；用户自改的 Rift（sing-box 1.15 + 嫁接 XHTTP）可用，原版 Rift 不可用。
+- **SSH**：sing-box 只有 SSH 出站（客户端），服务端用系统 OpenSSH 独立实例，
+  不动原有 SSH 登录端口。
+- **Snell**：官方 snell-server v4 独立运行（sing-box 1.15 的 snell 只支持 v5，
+  Rift/mihomo 等常见客户端只支持 v4，两边对不上）。
+- **Sudoku**：tsudoku v2 独立核心（自动取最新版），TCP+UDP 同端口；
+  节点链接为 `sudoku://用户私钥@域名:端口?server_key=服务器公钥&httpmask_disable=true`。
+- **WireGuard**：内核 wg-quick + nft NAT；本机禁用 IPv6 时自动只配 IPv4。
+- **MASQUE**：sing-box 1.15 的 masque-server 端点（CONNECT-IP/HTTP3），
+  客户端片段在节点输出里。切稳定线 1.14.x 时此项不可用。
+- 目标系统 Debian 12/13，amd64/arm64。核心官方发布版 + GitHub 摘要校验。
+
+## 用法
+
+```bash
+# 上传 proxy-menu.sh 到 VPS 后：
+chmod +x proxy-menu.sh
+./proxy-menu.sh          # 进菜单
+./proxy-menu.sh nodes    # 查看节点链接
+./proxy-menu.sh mihomo   # 查看 mihomo/Nikki 节点片段
+./proxy-menu.sh status   # 状态
+./proxy-menu.sh backup   # 备份配置（含密钥，存安全处）
+./proxy-menu.sh update   # 更新核心到最新版（先显示目标版本确认，失败回滚）
+```
+
+菜单里勾哪个协议装哪个，没勾的不下载、不开端口。再次运行进管理菜单，
+可增删协议、改端口、换伪装目标、查看节点，不覆盖已有密钥。
+
+## 约定
+
+- **端口**：回车随机（10000–65535），填数字自定义；被占用当场提示重填。
+  只放行选中协议的端口，不关防火墙。云厂商安全组需在后台手动放行，
+  装完脚本会列出要放行的端口。
+- **证书**：需要证书的协议统一问一次域名，ACME（Let's Encrypt）自动申请、
+  systemd 定时器自动续期、多协议共用一张。没域名可用自签（Naive 除外，
+  客户端强制真证书）。代理域名建议与博客等主站分开。
+- **伪装目标**（REALITY/ShadowTLS 偷证书）：候选池
+  www.samsung.com、dl.google.com、www.nvidia.com、developer.nvidia.com、
+  www.ti.com、slack.com、www.autodesk.com、www.intel.com、addons.mozilla.org。
+  装时在 VPS 上实测 TLS 1.3/h2/延迟/跳转，挑合格里最快的；也可手动填
+  （如 gateway.icloud.com，只提醒不拦截）。apple/icloud/microsoft 不进
+  默认池——新版 Xray 对偷这些目标打印警告。
+- **密钥**只在 VPS 本地生成（/etc/proxy-menu，权限 600），不进仓库。
+  SOCKS/HTTP/SSH 强制账号密码。不带 Web 面板。
+
+## 验证状态
+
+- 2026-12-26 在真实 VPS（Debian 12，洛杉矶）全量试装 17 个协议，
+  与已有 x-ui 并存互不干扰。14 个经手机 Rift 实测连接有流量：
+  VLESS-Vision、VLESS-XHTTP、VMess、Trojan、Shadowsocks、SOCKS、HTTP、
+  ShadowTLS、AnyTLS、Hysteria2、TUIC、Snell v4、Naive、Sudoku v2。
+- SSH、WireGuard、MASQUE 服务端运行正常，未做客户端实测
+  （无分享链接导入，MASQUE 需客户端支持 endpoints 片段）。
+- 生成的 singbox.json 经官方 sing-box 1.15.0-beta.6 `check` 校验通过；
+  xray.json 经官方 Xray `run -test` 校验通过。
+  新版核心若改配置字段，更新菜单的失败回滚会兜底。
+- 试装中已修复：acme.sh 拒绝 ec-256（改 ec-384）、核心二进制隔离到
+  /etc/proxy-menu/bin（避免与 x-ui 的 xray 撞名）、ufw 多端口放行、
+  无 IPv6 机器的 WireGuard 配置。

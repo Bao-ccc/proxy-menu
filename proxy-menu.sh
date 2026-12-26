@@ -1,0 +1,1499 @@
+#!/usr/bin/env bash
+# proxy-menu.sh — VPS 多协议菜单式安装脚本（自用）
+# 参考 yonggekkk/sing-box-yg、fscarmen/sing-box、233boy 的做法整合：
+# 菜单选装（不全装）、端口随机或自填、证书自动申请续期、伪装目标候选池实测。
+# 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
+set -uo pipefail
+
+SCRIPT_VERSION="0.1.0"
+XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
+XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
+SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
+SINGBOX_FALLBACK="1.15.0-beta.2"         # API 拿不到最新版时的兜底
+
+PM_HOME="${PM_HOME:-/etc/proxy-menu}"
+PM_BIN_DIR="${PM_BIN_DIR:-/etc/proxy-menu/bin}"  # 独立目录，不碰系统/x-ui 已有核心
+PM_SYSTEMD_DIR="${PM_SYSTEMD_DIR:-/etc/systemd/system}"
+PM_STATE="$PM_HOME/state.json"
+PM_CERT_DIR="$PM_HOME/cert"
+PM_ACME_HOME="$PM_HOME/acme"
+XRAY_BIN="$PM_BIN_DIR/xray"
+SINGBOX_BIN="$PM_BIN_DIR/sing-box"
+SUDOKU_BIN="$PM_BIN_DIR/sudoku"
+SNELL_BIN="$PM_BIN_DIR/snell-server"
+
+# REALITY / ShadowTLS 伪装目标候选池（定版）。apple/icloud/microsoft 不进默认池：
+# 新版 Xray 对偷这些目标打印警告，称极易导致 IP 被封。手动填仍可装，只提醒不拦截。
+TARGET_POOL=(
+  www.samsung.com dl.google.com www.nvidia.com developer.nvidia.com
+  www.ti.com slack.com www.autodesk.com www.intel.com addons.mozilla.org
+)
+
+# ---------- 输出 ----------
+c_red=$'\033[31m'; c_grn=$'\033[32m'; c_yel=$'\033[33m'; c_cyn=$'\033[36m'; c_off=$'\033[0m'
+info()  { printf '%s[*]%s %s\n' "$c_cyn" "$c_off" "$*"; }
+ok()    { printf '%s[✓]%s %s\n' "$c_grn" "$c_off" "$*"; }
+warn()  { printf '%s[!]%s %s\n' "$c_yel" "$c_off" "$*" >&2; }
+err()   { printf '%s[x]%s %s\n' "$c_red" "$c_off" "$*" >&2; }
+ask()   { local p="$1" v; read -r -p "$p" v; printf '%s' "$v"; }
+ask_secret() { local p="$1" v; read -r -s -p "$p" v; echo >&2; printf '%s' "$v"; }
+
+# ---------- 状态 ----------
+state_init() {
+  mkdir -p "$PM_HOME" "$PM_CERT_DIR"
+  chmod 700 "$PM_HOME" 2>/dev/null || true
+  if [[ ! -f "$PM_STATE" ]]; then
+    cat >"$PM_STATE" <<'JSON'
+{"version":1,"domain":"","cert_mode":"","cert_insecure":false,
+ "public_ipv4":"","public_ipv6":"","protocols":{}}
+JSON
+    chmod 600 "$PM_STATE"
+  fi
+}
+state_get() { jq -r "$1 // empty" "$PM_STATE" 2>/dev/null; }
+state_set() { # state_set <jq路径> <JSON值>
+  local tmp; tmp="$(mktemp)"
+  jq "$1 = $2" "$PM_STATE" >"$tmp" && mv "$tmp" "$PM_STATE" && chmod 600 "$PM_STATE"
+}
+state_set_str() { # state_set_str <jq路径> <字符串>
+  local tmp; tmp="$(mktemp)"
+  jq --arg v "$2" "$1 = \$v" "$PM_STATE" >"$tmp" && mv "$tmp" "$PM_STATE" && chmod 600 "$PM_STATE"
+}
+proto_exists() { [[ "$(jq -r --arg k "$1" '.protocols | has($k)' "$PM_STATE")" == "true" ]]; }
+proto_get() { jq -r --arg k "$1" --arg f "$2" '.protocols[$k][$f] // empty' "$PM_STATE"; }
+proto_set() { # proto_set <协议键> <JSON对象>
+  local tmp; tmp="$(mktemp)"
+  jq --arg k "$1" --argjson v "$2" '.protocols[$k] = $v' "$PM_STATE" >"$tmp" \
+    && mv "$tmp" "$PM_STATE" && chmod 600 "$PM_STATE"
+}
+proto_del() {
+  local tmp; tmp="$(mktemp)"
+  jq --arg k "$1" 'del(.protocols[$k])' "$PM_STATE" >"$tmp" \
+    && mv "$tmp" "$PM_STATE" && chmod 600 "$PM_STATE"
+}
+
+# ---------- 系统 ----------
+check_system() {
+  if [[ "${PM_SKIP_ROOT:-0}" != "1" && $EUID -ne 0 ]]; then
+    err "请用 root 运行（sudo -i 后再运行）"; return 1
+  fi
+  local id="" ver=""
+  [[ -r /etc/os-release ]] && { . /etc/os-release; id="${ID:-}"; ver="${VERSION_ID:-}"; }
+  if [[ "$id" == "debian" && ( "$ver" == "12" || "$ver" == "13" ) ]]; then
+    ok "系统 Debian $ver，符合适配目标"
+  else
+    warn "系统 ${id:-未知} ${ver:-}，本脚本以 Debian 12/13 为适配目标，其余尽力兼容"
+    [[ "$(ask '继续？[y/N] ')" =~ ^[Yy]$ ]] || return 1
+  fi
+  case "$(uname -m)" in
+    x86_64) ARCH_XRAY="64"; ARCH_SING="amd64" ;;
+    aarch64|arm64) ARCH_XRAY="arm64-v8a"; ARCH_SING="arm64" ;;
+    *) err "不支持的架构 $(uname -m)"; return 1 ;;
+  esac
+}
+install_deps() {
+  local need=()
+  for c in curl jq openssl unzip tar ss nft; do
+    command -v "$c" >/dev/null 2>&1 || need+=("$c")
+  done
+  command -v wg >/dev/null 2>&1 || need+=(wireguard-tools)
+  command -v socat >/dev/null 2>&1 || need+=(socat)
+  command -v qrencode >/dev/null 2>&1 || need+=(qrencode)
+  [[ ${#need[@]} -eq 0 ]] && return 0
+  info "安装依赖：${need[*]}"
+  apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+    curl jq openssl unzip tar iproute2 nftables wireguard-tools socat qrencode ca-certificates
+}
+
+# ---------- 工具 ----------
+rand_hex() { openssl rand -hex "${1:-8}"; }
+rand_pass() { openssl rand -base64 24 | tr -d '/+=' | cut -c1-24; }
+urlenc() { jq -rn --arg v "$1" '$v|@uri'; }
+public_ip() { # public_ip 4|6
+  local v="$1" ip=""
+  ip="$(curl -"$v" -fsS --max-time 8 https://api.ipify.org 2>/dev/null || true)"
+  [[ -z "$ip" && "$v" == "6" ]] && ip="$(curl -6 -fsS --max-time 8 https://api64.ipify.org 2>/dev/null || true)"
+  printf '%s' "$ip"
+}
+refresh_public_ips() {
+  local v4 v6
+  v4="$(public_ip 4)"; v6="$(public_ip 6)"
+  [[ -n "$v4" ]] && state_set_str '.public_ipv4' "$v4"
+  [[ -n "$v6" ]] && state_set_str '.public_ipv6' "$v6"
+  info "公网 IPv4：${v4:-无}  IPv6：${v6:-无}"
+}
+
+# ---------- 端口 ----------
+port_in_use() { # port_in_use <tcp|udp> <端口>：系统监听或状态里已占用
+  local proto="$1" port="$2"
+  local flags="t"; [[ "$proto" == "udp" ]] && flags="u"; [[ "$proto" == "both" ]] && flags="tu"
+  if ss -ln"$flags" 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${port}$"; then
+    return 0
+  fi
+  local used
+  used="$(jq -r --arg p "$proto" \
+    '[.protocols[] | select(.net == $p or .net == "both" or $p == "both") | .port] | .[]' "$PM_STATE" 2>/dev/null)"
+  grep -qx "$port" <<<"$used"
+}
+random_port() { # random_port <tcp|udp>
+  local p tries=0
+  while (( tries < 100 )); do
+    p="$(shuf -i 10000-65535 -n 1)"
+    port_in_use "$1" "$p" || { printf '%s' "$p"; return 0; }
+    tries=$((tries+1))
+  done
+  err "随机端口连续冲突，请检查端口占用"; return 1
+}
+ask_port() { # ask_port <tcp|udp> <协议名> -> 输出端口
+  local proto="$1" name="$2" input port
+  while true; do
+    input="$(ask "$name 端口（回车/r=随机 10000-65535，填数字=自定义）：")"
+    if [[ -z "$input" || "$input" == "r" || "$input" == "R" ]]; then
+      port="$(random_port "$proto")" || return 1
+    elif [[ "$input" =~ ^[0-9]+$ ]] && (( input >= 1 && input <= 65535 )); then
+      port="$input"
+      if port_in_use "$proto" "$port"; then
+        warn "$proto/$port 已被占用，换一个"; continue
+      fi
+    else
+      warn "端口无效，请输入 1-65535 或回车随机"; continue
+    fi
+    printf '%s' "$port"; return 0
+  done
+}
+
+# ---------- 伪装目标实测 ----------
+# 合格条件：TLS1.3 + h2、跳转不去别的域名。输出延迟毫秒，不合格返回非零。
+test_target() {
+  local d="$1" out ver code loc host t
+  out="$(curl -sI --tlsv1.3 --http2 --max-time 10 \
+    -o /dev/null -w '%{http_version} %{http_code} %{redirect_url} %{time_appconnect}' \
+    "https://$d/" 2>/dev/null)" || return 1
+  read -r ver code loc t <<<"$out"
+  [[ "$ver" == "2" ]] || return 1
+  if [[ -n "${loc:-}" ]]; then
+    host="$(sed -E 's#https?://([^/]+)/?.*#\1#' <<<"$loc")"
+    [[ "$host" == "$d" ]] || return 1
+  fi
+  awk -v t="$t" 'BEGIN{printf "%d", t*1000}'
+}
+target_warn() {
+  case "$1" in
+    *apple*|*icloud*|*microsoft*|*.cn|*.ru|*.ir)
+      warn "$1 在新版 Xray 警告名单里（偷这类目标被指更易封 IP），你确认要用就继续" ;;
+  esac
+}
+pick_target() { # pick_target <已用目标(可空)> -> 输出域名
+  local exclude="${1:-}" input d ms best="" best_ms=999999
+  input="$(ask '伪装目标域名（回车=候选池自动实测选最快的，填域名=用你的）：')"
+  if [[ -n "$input" ]]; then
+    target_warn "$input"
+    if ms="$(test_target "$input")"; then
+      ok "$input 实测合格，握手约 ${ms}ms"
+    else
+      warn "$input 实测未通过（TLS1.3/h2/跳转），仍按你的选择使用"
+    fi
+    printf '%s' "$input"; return 0
+  fi
+  info "实测候选池（在 VPS 上测，延迟低者胜）..." >&2
+  for d in "${TARGET_POOL[@]}"; do
+    [[ "$d" == "$exclude" ]] && continue
+    if ms="$(test_target "$d")"; then
+      printf '  %-24s %sms\n' "$d" "$ms" >&2
+      if (( ms < best_ms )); then best_ms="$ms"; best="$d"; fi
+    else
+      printf '  %-24s 不合格\n' "$d" >&2
+    fi
+  done
+  [[ -n "$best" ]] || { err "候选池全部实测失败，请手动填一个域名重试"; return 1; }
+  ok "选中 $best（约 ${best_ms}ms）" >&2
+  printf '%s' "$best"
+}
+
+# ---------- 证书 ----------
+cert_ready() { [[ -s "$PM_CERT_DIR/fullchain.pem" && -s "$PM_CERT_DIR/privkey.pem" ]]; }
+cert_expiry() {
+  cert_ready || { printf '无证书'; return; }
+  openssl x509 -in "$PM_CERT_DIR/fullchain.pem" -noout -enddate 2>/dev/null | cut -d= -f2
+}
+make_selfsigned() { # make_selfsigned <域名或IP>
+  local name="${1:-proxy.local}"
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+    -keyout "$PM_CERT_DIR/privkey.pem" -out "$PM_CERT_DIR/fullchain.pem" \
+    -days 3650 -subj "/CN=$name" -addext "subjectAltName=DNS:$name" >/dev/null 2>&1
+  chmod 600 "$PM_CERT_DIR/privkey.pem"
+  state_set_str '.cert_mode' 'selfsigned'
+  state_set '.cert_insecure' 'true'
+  warn "已生成自签证书，客户端需跳过验证或固定指纹："
+  openssl x509 -in "$PM_CERT_DIR/fullchain.pem" -noout -fingerprint -sha256
+}
+install_acme() {
+  [[ -x "$PM_ACME_HOME/acme.sh" ]] && return 0
+  info "安装 acme.sh（证书自动申请/续期）"
+  local tmp; tmp="$(mktemp -d)"
+  curl -fsSL https://github.com/acmesh-official/acme.sh/archive/refs/heads/master.tar.gz \
+    | tar -xz -C "$tmp" --strip-components=1 || { err "acme.sh 下载失败"; return 1; }
+  (cd "$tmp" && ./acme.sh --install --home "$PM_ACME_HOME" \
+     --config-home "$PM_ACME_HOME/config" --cert-home "$PM_ACME_HOME/certs" \
+     --no-cron --no-profile >/dev/null) || { err "acme.sh 安装失败"; return 1; }
+  rm -rf "$tmp"
+  # 续期用 systemd 定时器，不依赖 cron（Debian 13 默认不一定有 cron）
+  cat >"$PM_SYSTEMD_DIR/proxy-menu-cert.service" <<EOF
+[Unit]
+Description=proxy-menu certificate renewal
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=$PM_ACME_HOME/acme.sh --cron --home $PM_ACME_HOME --config-home $PM_ACME_HOME/config
+EOF
+  cat >"$PM_SYSTEMD_DIR/proxy-menu-cert.timer" <<'EOF'
+[Unit]
+Description=Daily proxy-menu certificate renewal check
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+[Install]
+WantedBy=timers.target
+EOF
+  systemctl daemon-reload 2>/dev/null || true
+  systemctl enable --now proxy-menu-cert.timer 2>/dev/null || true
+}
+cert_reload_cmd() {
+  printf 'systemctl restart proxy-menu-xray proxy-menu-singbox 2>/dev/null || true'
+}
+allow_acme_http() { # 80 端口验证/续期需要本机防火墙放行 80（云安全组仍需手动放行）
+  if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+    ufw allow 80/tcp >/dev/null 2>&1 || true
+  elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
+    firewall-cmd --permanent --add-port=80/tcp >/dev/null 2>&1 || true
+    firewall-cmd --reload >/dev/null 2>&1 || true
+  fi
+  # nft 自有表在 apply_firewall 里随 acme-http 一并放行 80，续期时不靠临时规则
+}
+issue_cert() { # issue_cert <域名> <http|cf>
+  local domain="$1" mode="$2"
+  install_acme || return 1
+  local acme=("$PM_ACME_HOME/acme.sh" --home "$PM_ACME_HOME"
+              --config-home "$PM_ACME_HOME/config" --cert-home "$PM_ACME_HOME/certs"
+              --server letsencrypt)
+  # 已有同域名证书直接复用，避免触发 Let's Encrypt 频率限制
+  if [[ ! -f "$PM_ACME_HOME/certs/${domain}_ecc/fullchain.cer" ]]; then
+    if [[ "$mode" == "cf" ]]; then
+      local token; token="$(ask_secret 'Cloudflare API Token（只存本机，输入不回显）：')"
+      [[ -n "$token" ]] || { err "未填 Token"; return 1; }
+      CF_Token="$token" "${acme[@]}" --issue --dns dns_cf -d "$domain" \
+        --keylength ec-384 || { err "DNS 验证申请失败"; return 1; }
+    else
+      allow_acme_http
+      info "用 80 端口验证申请证书（临时占用，签完即释放；域名若在 Cloudflare 须关代理/灰云，云安全组须放行 80）"
+      "${acme[@]}" --issue --standalone -d "$domain" --keylength ec-384 \
+        || { err "申请失败：检查域名解析是否指向本机、80 端口是否被占/被安全组拦"; return 1; }
+    fi
+  else
+    info "复用已有证书 $domain"
+  fi
+  "${acme[@]}" --install-cert -d "$domain" --ecc \
+    --fullchain-file "$PM_CERT_DIR/fullchain.pem" \
+    --key-file "$PM_CERT_DIR/privkey.pem" \
+    --reloadcmd "$(cert_reload_cmd)" >/dev/null \
+    || { err "证书安装失败"; return 1; }
+  chmod 600 "$PM_CERT_DIR/privkey.pem"
+  state_set_str '.domain' "$domain"
+  state_set_str '.cert_mode' "acme-$mode"
+  state_set '.cert_insecure' 'false'
+  ok "证书就绪：$domain，到期 $(cert_expiry)，自动续期已开"
+}
+# 需要证书的协议安装前调用：已有证书直接用，没有就问域名。
+ensure_cert() {
+  cert_ready && { info "使用已有证书（$(state_get '.domain')，到期 $(cert_expiry)）"; return 0; }
+  echo "该协议需要证书。填一个已解析到本机的域名自动申请（Let's Encrypt，自动续期）；"
+  echo "直接回车则用自签证书（客户端跳过验证）。代理域名建议与博客等主站分开。"
+  local domain; domain="$(ask '域名：')"
+  if [[ -z "$domain" ]]; then
+    make_selfsigned "$(state_get '.public_ipv4')"; return 0
+  fi
+  # 解析检查：域名应指向本机公网 IP
+  local resolved my4 my6
+  resolved="$(getent ahosts "$domain" 2>/dev/null | awk '{print $1}' | sort -u | tr '\n' ' ')"
+  my4="$(state_get '.public_ipv4')"; my6="$(state_get '.public_ipv6')"
+  if [[ -n "$resolved" && "$resolved" != *"$my4"* && ( -z "$my6" || "$resolved" != *"$my6"* ) ]]; then
+    warn "域名 $domain 解析到：$resolved，本机公网：$my4 $my6，对不上（Cloudflare 橙云代理也会这样，须改灰云/DNS only）"
+    [[ "$(ask '仍继续申请？[y/N] ')" =~ ^[Yy]$ ]] || return 1
+  fi
+  echo "验证方式：1) 80 端口验证（默认）  2) Cloudflare DNS 验证（可签泛域名）"
+  local m; m="$(ask '选择 [1]：')"
+  if [[ "$m" == "2" ]]; then issue_cert "$domain" cf; else issue_cert "$domain" http; fi
+}
+
+# ---------- 核心下载（自动追最新版 + GitHub 摘要校验） ----------
+github_digest() { # github_digest <repo> <tag> <资产名>
+  curl -fsSL --max-time 20 "https://api.github.com/repos/$1/releases/tags/$2" 2>/dev/null \
+    | jq -r --arg n "$3" '.assets[] | select(.name == $n) | .digest // empty' \
+    | sed 's/^sha256://'
+}
+download_verified() { # download_verified <url> <repo> <tag> <资产名> <输出文件>
+  local url="$1" repo="$2" tag="$3" name="$4" out="$5" digest actual
+  curl -fL --max-time 300 -o "$out" "$url" || { err "下载失败 $url"; return 1; }
+  digest="$(github_digest "$repo" "$tag" "$name")"
+  if [[ -n "$digest" ]]; then
+    actual="$(sha256sum "$out" | awk '{print $1}')"
+    [[ "$actual" == "$digest" ]] || { err "摘要校验失败 $name，已删除"; rm -f "$out"; return 1; }
+    ok "$name 摘要校验通过"
+  else
+    warn "未能取得 $name 的官方摘要（GitHub API 限流？），跳过校验"
+  fi
+}
+install_xray() {
+  [[ -n "$XRAY_VERSION" ]] || resolve_versions
+  if [[ -x "$XRAY_BIN" ]] && "$XRAY_BIN" version 2>/dev/null | head -1 | grep -q "$XRAY_VERSION"; then
+    return 0
+  fi
+  info "安装 Xray-core v$XRAY_VERSION"
+  local name="Xray-linux-${ARCH_XRAY}.zip" tmp; tmp="$(mktemp -d)"
+  download_verified "https://github.com/XTLS/Xray-core/releases/download/v${XRAY_VERSION}/$name" \
+    "XTLS/Xray-core" "v$XRAY_VERSION" "$name" "$tmp/$name" || return 1
+  unzip -oq "$tmp/$name" -d "$tmp" && install -m 755 "$tmp/xray" "$XRAY_BIN"
+  rm -rf "$tmp"
+  ok "Xray $("$XRAY_BIN" version | head -1)"
+}
+# 取 GitHub 最新 release tag；$1=repo $2=兜底版本 $3=pre 含预发布（sing-box 追 beta 用）
+latest_release() {
+  local tag filter='[.[] | select(.draft|not)][0]'
+  [[ "${3:-}" == "pre" ]] || filter='[.[] | select(.draft|not) | select(.prerelease|not)][0]'
+  tag="$(curl -fsSL --max-time 15 "https://api.github.com/repos/$1/releases?per_page=10" 2>/dev/null \
+        | jq -r "$filter.tag_name // empty" 2>/dev/null)"
+  tag="${tag#v}"
+  if [[ "$tag" =~ ^[0-9] ]]; then echo "$tag"; else echo "$2"; fi
+}
+resolve_versions() {
+  [[ -z "$SINGBOX_VERSION" ]] && SINGBOX_VERSION="$(latest_release SagerNet/sing-box "$SINGBOX_FALLBACK" pre)"
+  [[ -z "$XRAY_VERSION" ]] && XRAY_VERSION="$(latest_release XTLS/Xray-core "$XRAY_FALLBACK")"
+}
+
+install_singbox() {
+  [[ -n "$SINGBOX_VERSION" ]] || resolve_versions
+  if [[ -x "$SINGBOX_BIN" ]] && "$SINGBOX_BIN" version 2>/dev/null | head -1 | grep -q "$SINGBOX_VERSION"; then
+    return 0
+  fi
+  info "安装 sing-box v$SINGBOX_VERSION"
+  local name="sing-box-${SINGBOX_VERSION}-linux-${ARCH_SING}.tar.gz" tmp; tmp="$(mktemp -d)"
+  download_verified "https://github.com/SagerNet/sing-box/releases/download/v${SINGBOX_VERSION}/$name" \
+    "SagerNet/sing-box" "v$SINGBOX_VERSION" "$name" "$tmp/$name" || return 1
+  tar -xzf "$tmp/$name" -C "$tmp" --strip-components=1 \
+    && install -m 755 "$tmp/sing-box" "$SINGBOX_BIN"
+  rm -rf "$tmp"
+  ok "sing-box $("$SINGBOX_BIN" version | head -1)"
+}
+
+# ---------- 防火墙：只放行选中协议的端口 ----------
+apply_firewall() {
+  local tcp_ports udp_ports
+  tcp_ports="$(jq -r '[.protocols[] | select(.net=="tcp" or .net=="both") | .port] | unique | join(",")' "$PM_STATE")"
+  udp_ports="$(jq -r '[.protocols[] | select(.net=="udp" or .net=="both") | .port] | unique | join(",")' "$PM_STATE")"
+  # acme 80 端口验证续期时也要能进 80，否则证书 60 天后悄悄续不上
+  if [[ "$(state_get '.cert_mode')" == "acme-http" ]]; then
+    case ",$tcp_ports," in *,80,*) ;; *) tcp_ports="${tcp_ports:+$tcp_ports,}80" ;; esac
+  fi
+  # ufw / firewalld 在管就交给它们
+  if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+    # ufw 多端口写法是 "80,443/tcp"（协议只在末尾），逐个放行最稳，也避开单条 15 端口上限
+    local p fw_fail=0
+    for p in ${tcp_ports//,/ }; do ufw allow "$p/tcp" >/dev/null 2>&1 || fw_fail=1; done
+    for p in ${udp_ports//,/ }; do ufw allow "$p/udp" >/dev/null 2>&1 || fw_fail=1; done
+    if [[ "$fw_fail" == "1" ]]; then warn "ufw 有端口放行失败，请手动检查 ufw status"; else ok "已通过 ufw 放行端口"; fi
+  elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
+    local p
+    for p in ${tcp_ports//,/ }; do firewall-cmd --permanent --add-port="$p/tcp" >/dev/null; done
+    for p in ${udp_ports//,/ }; do firewall-cmd --permanent --add-port="$p/udp" >/dev/null; done
+    firewall-cmd --reload >/dev/null; ok "已通过 firewalld 放行端口"
+  else
+    # 自有 nft 表 + systemd 开机加载，不动系统原有规则、不关防火墙
+    {
+      echo "table inet proxy_menu {"
+      echo "  chain input {"
+      echo "    type filter hook input priority -10; policy accept;"
+      [[ -n "$tcp_ports" ]] && echo "    tcp dport { ${tcp_ports//,/, } } accept"
+      [[ -n "$udp_ports" ]] && echo "    udp dport { ${udp_ports//,/, } } accept"
+      echo "  }"
+      echo "}"
+    } >"$PM_HOME/firewall.nft"
+    cat >"$PM_SYSTEMD_DIR/proxy-menu-firewall.service" <<EOF
+[Unit]
+Description=proxy-menu firewall rules
+Before=network-pre.target
+Wants=network-pre.target
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/nft -f $PM_HOME/firewall.nft
+ExecStop=/usr/sbin/nft delete table inet proxy_menu
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+EOF
+    if [[ "${PM_NO_SYSTEMD:-0}" != "1" ]]; then
+      nft delete table inet proxy_menu 2>/dev/null || true
+      nft -f "$PM_HOME/firewall.nft" 2>/dev/null || warn "nft 规则加载失败，请手动检查"
+      systemctl daemon-reload 2>/dev/null || true
+      systemctl enable proxy-menu-firewall >/dev/null 2>&1 || true
+    fi
+    ok "已放行本机端口（nft 表 proxy_menu）"
+  fi
+  warn "云厂商安全组脚本管不了：请在后台放行 TCP ${tcp_ports:-无} / UDP ${udp_ports:-无}"
+}
+
+# ---------- systemd 服务 ----------
+write_units() {
+  cat >"$PM_SYSTEMD_DIR/proxy-menu-xray.service" <<EOF
+[Unit]
+Description=proxy-menu Xray
+After=network-online.target
+Wants=network-online.target
+[Service]
+ExecStart=$XRAY_BIN run -config $PM_HOME/xray.json
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+LimitNOFILE=1048576
+[Install]
+WantedBy=multi-user.target
+EOF
+  cat >"$PM_SYSTEMD_DIR/proxy-menu-singbox.service" <<EOF
+[Unit]
+Description=proxy-menu sing-box
+After=network-online.target
+Wants=network-online.target
+[Service]
+ExecStart=$SINGBOX_BIN run -c $PM_HOME/singbox.json
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+LimitNOFILE=1048576
+[Install]
+WantedBy=multi-user.target
+EOF
+  cat >"$PM_SYSTEMD_DIR/proxy-menu-sudoku.service" <<EOF
+[Unit]
+Description=proxy-menu Sudoku
+After=network-online.target
+Wants=network-online.target
+[Service]
+ExecStart=$SUDOKU_BIN -c $PM_HOME/sudoku.json
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+LimitNOFILE=1048576
+[Install]
+WantedBy=multi-user.target
+EOF
+  cat >"$PM_SYSTEMD_DIR/proxy-menu-snell.service" <<EOF
+[Unit]
+Description=proxy-menu Snell
+After=network-online.target
+Wants=network-online.target
+[Service]
+ExecStart=$SNELL_BIN -c $PM_HOME/snell.conf
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=1048576
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload 2>/dev/null || true
+}
+svc() { # svc <xray|singbox|sudoku> <restart|stop>
+  [[ "${PM_NO_SYSTEMD:-0}" == "1" ]] && return 0
+  if [[ "$2" == "restart" ]]; then
+    systemctl enable "proxy-menu-$1" >/dev/null 2>&1 || true
+    systemctl restart "proxy-menu-$1" || { err "proxy-menu-$1 启动失败，日志：journalctl -u proxy-menu-$1 -n 30"; return 1; }
+    sleep 1
+    systemctl is-active --quiet "proxy-menu-$1" && ok "proxy-menu-$1 运行中" \
+      || { err "proxy-menu-$1 未运行，日志：journalctl -u proxy-menu-$1 -n 30"; return 1; }
+  else
+    systemctl disable --now "proxy-menu-$1" >/dev/null 2>&1 || true
+  fi
+}
+
+# ---------- 配置生成（由状态重建，增删协议后整体重生成） ----------
+# sing-box 是主力核心（与手机 Rift 同核）；Xray 只在选 XHTTP 时才装，
+# 因为官方 sing-box 不支持 XHTTP 传输（用户自改 Rift 已嫁接 XHTTP，可用）。
+XRAY_PROTOS=(vless_xhttp)
+SING_PROTOS=(vless_vision vmess trojan shadowsocks socks http shadowtls anytls hysteria2 tuic naive masque)
+has_any() { local k; for k in "$@"; do proto_exists "$k" && return 0; done; return 1; }
+
+gen_xray_config() {
+  local inbounds='[]' obj p
+  if proto_exists vless_xhttp; then
+    p="$(jq -c '.protocols.vless_xhttp' "$PM_STATE")"
+    obj="$(jq -n --argjson p "$p" '{
+      tag:"vless-xhttp", listen:"::", port:$p.port, protocol:"vless",
+      settings:{clients:[{id:$p.uuid}], decryption:"none"},
+      streamSettings:{network:"xhttp", security:"reality",
+        xhttpSettings:{path:$p.path, mode:"auto"},
+        realitySettings:{show:false, dest:($p.target+":443"), xver:0,
+          serverNames:[$p.target], privateKey:$p.private_key, shortIds:[$p.short_id]}},
+      sniffing:{enabled:true, destOverride:["http","tls","quic"]}}')"
+    inbounds="$(jq --argjson o "$obj" '.+[$o]' <<<"$inbounds")"
+  fi
+  jq -n --argjson inbounds "$inbounds" '{
+    log:{loglevel:"warning"},
+    inbounds:$inbounds,
+    outbounds:[{tag:"direct", protocol:"freedom"}, {tag:"block", protocol:"blackhole"}]
+  }' >"$PM_HOME/xray.json"
+  chmod 600 "$PM_HOME/xray.json"
+}
+
+gen_singbox_config() {
+  local inbounds='[]' obj p sni tls_obj
+  sni="$(state_get '.domain')"; [[ -n "$sni" ]] || sni="$(state_get '.public_ipv4')"
+  tls_obj="$(jq -n --arg sni "$sni" --arg crt "$PM_CERT_DIR/fullchain.pem" \
+    --arg key "$PM_CERT_DIR/privkey.pem" \
+    '{enabled:true, server_name:$sni, certificate_path:$crt, key_path:$key}')"
+  add_in() { inbounds="$(jq --argjson o "$1" '.+[$o]' <<<"$inbounds")"; }
+
+  if proto_exists vless_vision; then
+    p="$(jq -c '.protocols.vless_vision' "$PM_STATE")"
+    add_in "$(jq -n --argjson p "$p" '{
+      type:"vless", tag:"vless-in", listen:"::", listen_port:$p.port,
+      users:[{name:"user", uuid:$p.uuid, flow:"xtls-rprx-vision"}],
+      tls:{enabled:true, server_name:$p.target,
+        reality:{enabled:true,
+          handshake:{server:$p.target, server_port:443},
+          private_key:$p.private_key, short_id:[$p.short_id]}}}')"
+  fi
+  if proto_exists vmess; then
+    p="$(jq -c '.protocols.vmess' "$PM_STATE")"
+    add_in "$(jq -n --argjson p "$p" --argjson tls "$tls_obj" '{
+      type:"vmess", tag:"vmess-in", listen:"::", listen_port:$p.port,
+      users:[{name:"user", uuid:$p.uuid, alterId:0}],
+      tls:$tls, transport:{type:"ws", path:$p.path}}')"
+  fi
+  if proto_exists trojan; then
+    p="$(jq -c '.protocols.trojan' "$PM_STATE")"
+    add_in "$(jq -n --argjson p "$p" --argjson tls "$tls_obj" '{
+      type:"trojan", tag:"trojan-in", listen:"::", listen_port:$p.port,
+      users:[{name:"user", password:$p.password}], tls:$tls}')"
+  fi
+  if proto_exists shadowsocks; then
+    p="$(jq -c '.protocols.shadowsocks' "$PM_STATE")"
+    add_in "$(jq -n --argjson p "$p" '{
+      type:"shadowsocks", tag:"ss-in", listen:"::", listen_port:$p.port,
+      method:$p.method, password:$p.password}')"
+  fi
+  if proto_exists socks; then
+    p="$(jq -c '.protocols.socks' "$PM_STATE")"
+    add_in "$(jq -n --argjson p "$p" '{
+      type:"socks", tag:"socks-in", listen:"::", listen_port:$p.port,
+      users:[{username:$p.username, password:$p.password}]}')"
+  fi
+  if proto_exists http; then
+    p="$(jq -c '.protocols.http' "$PM_STATE")"
+    add_in "$(jq -n --argjson p "$p" '{
+      type:"http", tag:"http-in", listen:"::", listen_port:$p.port,
+      users:[{username:$p.username, password:$p.password}]}')"
+  fi
+  if proto_exists shadowtls; then
+    p="$(jq -c '.protocols.shadowtls' "$PM_STATE")"
+    add_in "$(jq -n --argjson p "$p" '{
+      type:"shadowtls", tag:"shadowtls-in", listen:"::", listen_port:$p.port,
+      version:3, users:[{name:"user", password:$p.password}],
+      handshake:{server:$p.target, server_port:443},
+      detour:"ss-inner-in", strict_mode:true}')"
+    add_in "$(jq -n --argjson p "$p" '{
+      type:"shadowsocks", tag:"ss-inner-in", listen:"127.0.0.1",
+      listen_port:$p.inner_port, method:$p.inner_method,
+      password:$p.inner_password}')"
+  fi
+  if proto_exists anytls; then
+    p="$(jq -c '.protocols.anytls' "$PM_STATE")"
+    add_in "$(jq -n --argjson p "$p" --argjson tls "$tls_obj" '{
+      type:"anytls", tag:"anytls-in", listen:"::", listen_port:$p.port,
+      users:[{name:"user", password:$p.password}], tls:$tls}')"
+  fi
+  if proto_exists hysteria2; then
+    p="$(jq -c '.protocols.hysteria2' "$PM_STATE")"
+    add_in "$(jq -n --argjson p "$p" --argjson tls "$tls_obj" '{
+      type:"hysteria2", tag:"hy2-in", listen:"::", listen_port:$p.port,
+      users:[{name:"user", password:$p.password}],
+      tls:($tls + {alpn:["h3"]})}')"
+  fi
+  if proto_exists tuic; then
+    p="$(jq -c '.protocols.tuic' "$PM_STATE")"
+    add_in "$(jq -n --argjson p "$p" --argjson tls "$tls_obj" '{
+      type:"tuic", tag:"tuic-in", listen:"::", listen_port:$p.port,
+      users:[{name:"user", uuid:$p.uuid, password:$p.password}],
+      congestion_control:"bbr", tls:($tls + {alpn:["h3"]})}')"
+  fi
+  if proto_exists naive; then
+    p="$(jq -c '.protocols.naive' "$PM_STATE")"
+    add_in "$(jq -n --argjson p "$p" --argjson tls "$tls_obj" '{
+      type:"naive", tag:"naive-in", listen:"::", listen_port:$p.port,
+      network:"tcp",
+      users:[{username:$p.username, password:$p.password}], tls:$tls}')"
+  fi
+  local endpoints='[]'
+  if proto_exists masque; then
+    p="$(jq -c '.protocols.masque' "$PM_STATE")"
+    endpoints="$(jq -n --argjson p "$p" --argjson tls "$tls_obj" '[{
+      type:"masque-server", tag:"masque-in", listen:"::", listen_port:$p.port,
+      address:["10.77.77.1/24", "fd77:77::1/64"],
+      users:[{username:$p.username, password:$p.password,
+              address:["10.77.77.2/32", "fd77:77::2/128"]}],
+      tls:$tls}]')"
+  fi
+  jq -n --argjson inbounds "$inbounds" --argjson endpoints "$endpoints" '{
+    log:{level:"warn"},
+    inbounds:$inbounds,
+    endpoints:$endpoints,
+    outbounds:[{type:"direct", tag:"direct"}]
+  }' >"$PM_HOME/singbox.json"
+  chmod 600 "$PM_HOME/singbox.json"
+}
+
+PM_WG_CONF="${PM_WG_CONF:-/etc/wireguard/pm-wg0.conf}"
+gen_wg_config() {
+  proto_exists wireguard || return 0
+  local p iface; p="$(jq -c '.protocols.wireguard' "$PM_STATE")"
+  iface="$(ip route show default 2>/dev/null | awk '/default/{print $5; exit}')"
+  [[ -n "$iface" ]] || iface="eth0"
+  # 本机禁用 IPv6 时只配 IPv4，否则 wg-quick 加 v6 地址直接失败
+  local v6addr=", fd66:66::1/64" v6peer=", fd66:66::2/128" v6nat="" v6fwd=" net.ipv6.conf.all.forwarding=1"
+  if [[ "$(sysctl -n net.ipv6.conf.all.disable_ipv6 2>/dev/null)" == "1" ]]; then
+    v6addr=""; v6peer=""; v6fwd=""; state_set '.wg_ipv6' 'false'
+  else
+    state_set '.wg_ipv6' 'true'
+    v6nat="; nft add table ip6 pm_wg_nat6 2>/dev/null; nft 'add chain ip6 pm_wg_nat6 postrouting { type nat hook postrouting priority 100; }' 2>/dev/null; nft add rule ip6 pm_wg_nat6 postrouting ip6 saddr fd66:66::/64 oifname \"$iface\" masquerade"
+  fi
+  mkdir -p "$(dirname "$PM_WG_CONF")"
+  cat >"$PM_WG_CONF" <<EOF
+[Interface]
+Address = 10.66.66.1/24$v6addr
+ListenPort = $(jq -r .port <<<"$p")
+PrivateKey = $(jq -r .server_private <<<"$p")
+PostUp = sysctl -w net.ipv4.ip_forward=1$v6fwd >/dev/null; nft add table ip pm_wg_nat 2>/dev/null; nft 'add chain ip pm_wg_nat postrouting { type nat hook postrouting priority 100; }' 2>/dev/null; nft add rule ip pm_wg_nat postrouting ip saddr 10.66.66.0/24 oifname "$iface" masquerade$v6nat
+PostDown = nft delete table ip pm_wg_nat 2>/dev/null; nft delete table ip6 pm_wg_nat6 2>/dev/null; true
+
+[Peer]
+PublicKey = $(jq -r .client_public <<<"$p")
+PresharedKey = $(jq -r .preshared <<<"$p")
+AllowedIPs = 10.66.66.2/32$v6peer
+EOF
+  chmod 600 "$PM_WG_CONF"
+}
+
+apply_all() {
+  write_units
+  if has_any "${XRAY_PROTOS[@]}"; then
+    install_xray || return 1
+    gen_xray_config
+    "$XRAY_BIN" run -test -config "$PM_HOME/xray.json" >/dev/null 2>&1 \
+      || { err "Xray 配置校验失败：$XRAY_BIN run -test -config $PM_HOME/xray.json"; return 1; }
+    svc xray restart || return 1
+  else
+    svc xray stop
+  fi
+  if has_any "${SING_PROTOS[@]}"; then
+    install_singbox || return 1
+    gen_singbox_config
+    "$SINGBOX_BIN" check -c "$PM_HOME/singbox.json" \
+      || { err "sing-box 配置校验失败"; return 1; }
+    svc singbox restart || return 1
+  else
+    svc singbox stop
+  fi
+  if proto_exists sudoku; then
+    install_sudoku || return 1
+    gen_sudoku_config
+    svc sudoku restart || return 1
+  else
+    svc sudoku stop
+  fi
+  if proto_exists snell; then
+    install_snell || return 1
+    gen_snell_config
+    svc snell restart || return 1
+  else
+    svc snell stop
+  fi
+  if proto_exists wireguard; then
+    gen_wg_config
+    if [[ "${PM_NO_SYSTEMD:-0}" != "1" ]]; then
+      systemctl enable wg-quick@pm-wg0 >/dev/null 2>&1 || true
+      systemctl restart wg-quick@pm-wg0 \
+        || { err "WireGuard 启动失败，日志：journalctl -u wg-quick@pm-wg0 -n 30"; return 1; }
+      ok "WireGuard 运行中"
+    fi
+  elif [[ "${PM_NO_SYSTEMD:-0}" != "1" ]]; then
+    systemctl disable --now wg-quick@pm-wg0 >/dev/null 2>&1 || true
+  fi
+  if proto_exists ssh; then
+    local sport; sport="$(proto_get ssh port)"
+    mkdir -p /run/sshd
+    cat >"$PM_HOME/sshd_config" <<EOF
+Port $sport
+ListenAddress ::
+HostKey $PM_HOME/ssh_host_ed25519_key
+PasswordAuthentication yes
+PubkeyAuthentication yes
+PermitRootLogin no
+AllowUsers pmssh
+AllowTcpForwarding yes
+GatewayPorts no
+X11Forwarding no
+PidFile $PM_HOME/sshd.pid
+EOF
+    cat >"$PM_SYSTEMD_DIR/proxy-menu-sshd.service" <<EOF
+[Unit]
+Description=proxy-menu SSH proxy
+After=network-online.target
+[Service]
+ExecStart=/usr/sbin/sshd -D -f $PM_HOME/sshd_config
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target
+EOF
+    if [[ "${PM_NO_SYSTEMD:-0}" != "1" ]]; then
+      systemctl daemon-reload 2>/dev/null || true
+      systemctl enable proxy-menu-sshd >/dev/null 2>&1 || true
+      systemctl restart proxy-menu-sshd \
+        || { err "SSH 代理启动失败，日志：journalctl -u proxy-menu-sshd -n 30"; return 1; }
+      ok "SSH 代理运行中"
+    fi
+  elif [[ "${PM_NO_SYSTEMD:-0}" != "1" ]]; then
+    systemctl disable --now proxy-menu-sshd >/dev/null 2>&1 || true
+  fi
+
+  apply_firewall
+}
+
+# ---------- 添加协议（第一批） ----------
+already() { proto_exists "$1" && { warn "$2 已安装（端口 $(proto_get "$1" port)），先在菜单删除再重装"; return 0; }; return 1; }
+
+add_vless() { # add_vless vision|xhttp
+  local kind="$1" key="vless_$1" name="VLESS-REALITY-$1"
+  already "$key" "$name" && return 0
+  if [[ "$kind" == "xhttp" ]]; then
+    warn "XHTTP 官方 sing-box 不支持（你的 Rift 改版已嫁接，可用；原版 Rift/官方 sing-box 客户端不可用）"
+    install_xray || return 1
+  else
+    install_singbox || return 1
+  fi
+  local port target other="" uuid keys priv pub
+  port="$(ask_port tcp "$name")" || return 1
+  [[ "$kind" == "vision" ]] && other="$(proto_get vless_xhttp target)"
+  [[ "$kind" == "xhttp" ]] && other="$(proto_get vless_vision target)"
+  target="$(pick_target "$other")" || return 1
+  uuid="$(cat /proc/sys/kernel/random/uuid)"
+  if [[ "$kind" == "xhttp" ]]; then keys="$("$XRAY_BIN" x25519)";
+  else keys="$("$SINGBOX_BIN" generate reality-keypair)"; fi
+  priv="$(grep -iE 'private' <<<"$keys" | awk -F': ' '{print $2}' | tr -d ' \r')"
+  pub="$(grep -iE 'public|password' <<<"$keys" | awk -F': ' '{print $2}' | tr -d ' \r')"
+  [[ -n "$priv" && -n "$pub" ]] || { err "REALITY 密钥生成失败：$keys"; return 1; }
+  local obj
+  obj="$(jq -n --argjson port "$port" --arg uuid "$uuid" --arg priv "$priv" \
+    --arg pub "$pub" --arg sid "$(rand_hex 8)" --arg target "$target" \
+    --arg path "/$(rand_hex 4)" \
+    '{net:"tcp",port:$port,uuid:$uuid,private_key:$priv,public_key:$pub,
+      short_id:$sid,target:$target,path:$path}')"
+  proto_set "$key" "$obj"
+  apply_all && { ok "$name 已安装"; show_nodes; }
+}
+add_tls_proto() { # add_tls_proto <键> <名称> <tcp|udp>
+  local key="$1" name="$2" net="$3"
+  already "$key" "$name" && return 0
+  ensure_cert || return 1
+  local port; port="$(ask_port "$net" "$name")" || return 1
+  proto_set "$key" "$(jq -n --arg net "$net" --argjson port "$port" \
+    --arg pw "$(rand_pass)" '{net:$net,port:$port,password:$pw}')"
+  apply_all && { ok "$name 已安装"; show_nodes; }
+}
+add_shadowsocks() {
+  already shadowsocks "Shadowsocks" && return 0
+  local port; port="$(ask_port tcp "Shadowsocks")" || return 1
+  proto_set shadowsocks "$(jq -n --argjson port "$port" \
+    --arg pw "$(openssl rand -base64 16)" \
+    '{net:"both",port:$port,method:"2022-blake3-aes-128-gcm",password:$pw}')"
+  apply_all && { ok "Shadowsocks 已安装"; show_nodes; }
+}
+add_vmess() {
+  already vmess "VMess" && return 0
+  ensure_cert || return 1
+  local port; port="$(ask_port tcp "VMess-WS-TLS")" || return 1
+  proto_set vmess "$(jq -n --argjson port "$port" \
+    --arg uuid "$(cat /proc/sys/kernel/random/uuid)" --arg path "/$(rand_hex 4)" \
+    '{net:"tcp",port:$port,uuid:$uuid,path:$path}')"
+  apply_all && { ok "VMess-WS-TLS 已安装"; show_nodes; }
+}
+add_auth_proto() { # add_auth_proto <socks|http>
+  local key="$1" name; name="$(tr 'a-z' 'A-Z' <<<"$key")"
+  already "$key" "$name" && return 0
+  warn "$name 是明文代理协议，强制账号密码，但流量本身不加密，只建议临时/内网式使用"
+  local port; port="$(ask_port tcp "$name")" || return 1
+  proto_set "$key" "$(jq -n --argjson port "$port" --arg pw "$(rand_pass)" \
+    '{net:"tcp",port:$port,username:"user",password:$pw}')"
+  apply_all && { ok "$name 已安装"; show_nodes; }
+}
+add_tuic() {
+  already tuic "TUIC" && return 0
+  ensure_cert || return 1
+  local port; port="$(ask_port udp "TUIC")" || return 1
+  proto_set tuic "$(jq -n --argjson port "$port" \
+    --arg uuid "$(cat /proc/sys/kernel/random/uuid)" --arg pw "$(rand_pass)" \
+    '{net:"udp",port:$port,uuid:$uuid,password:$pw}')"
+  apply_all && { ok "TUIC 已安装"; show_nodes; }
+}
+install_snell() {
+  # sing-box 1.15 的 snell 只支持 v5，常见客户端（Rift/mihomo）只支持 v4，
+  # 故用官方 snell-server v4 独立运行
+  [[ -x "$SNELL_BIN" ]] && return 0
+  local arch; case "$(uname -m)" in
+    x86_64) arch=amd64 ;; aarch64|arm64) arch=aarch64 ;;
+    *) err "snell-server 不支持架构 $(uname -m)"; return 1 ;;
+  esac
+  info "下载 snell-server v4.1.1 ($arch)..."
+  local tmp; tmp="$(mktemp -d)"
+  curl -fL --max-time 180 -o "$tmp/snell.zip" \
+    "https://dl.nssurge.com/snell/snell-server-v4.1.1-linux-$arch.zip" \
+    || { rm -rf "$tmp"; err "snell-server 下载失败"; return 1; }
+  (cd "$tmp" && unzip -o -q snell.zip) || { rm -rf "$tmp"; err "snell-server 解压失败（需要 unzip）"; return 1; }
+  install -m 755 "$tmp/snell-server" "$SNELL_BIN"; rm -rf "$tmp"
+}
+gen_snell_config() {
+  proto_exists snell || return 0
+  local p; p="$(jq -c '.protocols.snell' "$PM_STATE")"
+  cat >"$PM_HOME/snell.conf" <<EOF
+[snell-server]
+listen = ::0:$(jq -r .port <<<"$p")
+psk = $(jq -r .psk <<<"$p")
+ipv6 = false
+EOF
+  chmod 600 "$PM_HOME/snell.conf"
+}
+add_snell() {
+  already snell "Snell" && return 0
+  local port; port="$(ask_port tcp "Snell")" || return 1
+  proto_set snell "$(jq -n --argjson port "$port" --arg psk "$(rand_pass)" \
+    '{net:"tcp",port:$port,version:4,psk:$psk}')"
+  apply_all && { ok "Snell v4 已安装（官方 snell-server）"; show_nodes; }
+}
+add_naive() {
+  already naive "Naive" && return 0
+  ensure_cert || return 1
+  if [[ "$(state_get '.cert_insecure')" == "true" ]]; then
+    err "Naive 客户端强制验证真证书，自签不行，请先用域名申请证书再装"; return 1
+  fi
+  local port; port="$(ask_port tcp "Naive")" || return 1
+  proto_set naive "$(jq -n --argjson port "$port" --arg pw "$(rand_pass)" \
+    '{net:"tcp",port:$port,username:"user",password:$pw}')"
+  apply_all && { ok "Naive 已安装（sing-box 原生入站）"; show_nodes; }
+}
+add_shadowtls() {
+  already shadowtls "ShadowTLS" && return 0
+  local port inner target other=""
+  port="$(ask_port tcp "ShadowTLS")" || return 1
+  inner="$(random_port tcp)" || return 1
+  other="$(proto_get vless_vision target)"
+  target="$(pick_target "$other")" || return 1
+  proto_set shadowtls "$(jq -n --argjson port "$port" --argjson inner "$inner" \
+    --arg pw "$(rand_pass)" --arg ipw "$(openssl rand -base64 16)" \
+    --arg target "$target" \
+    '{net:"tcp",port:$port,password:$pw,target:$target,inner_port:$inner,
+      inner_method:"2022-blake3-aes-128-gcm",inner_password:$ipw}')"
+  apply_all && { ok "ShadowTLS v3 + Shadowsocks 内层已安装"; show_nodes; }
+}
+add_ssh() {
+  already ssh "SSH" && return 0
+  warn "sing-box 的 SSH 只有出站（客户端），服务端用系统 OpenSSH 独立实例，不动你现有的 SSH 登录端口"
+  local port pw; port="$(ask_port tcp "SSH")" || return 1
+  pw="$(rand_pass)"
+  id pmssh >/dev/null 2>&1 || useradd -m -s /usr/sbin/nologin pmssh
+  printf 'pmssh:%s\n' "$pw" | chpasswd
+  [[ -f "$PM_HOME/ssh_host_ed25519_key" ]] || \
+    ssh-keygen -t ed25519 -f "$PM_HOME/ssh_host_ed25519_key" -N '' -q
+  proto_set ssh "$(jq -n --argjson port "$port" --arg pw "$pw" \
+    '{net:"tcp",port:$port,username:"pmssh",password:$pw}')"
+  apply_all && { ok "SSH 代理已安装"; show_nodes; }
+}
+install_sudoku() { # Sudoku v2 = tsudoku（与 Rift/FlClash 的 v2 对齐）
+  [[ -x "$SUDOKU_BIN" ]] && "$SUDOKU_BIN" keygen >/dev/null 2>&1 && return 0
+  local ver arch
+  ver="$(latest_release SUDOKU-ASCII/tsudoku "2.0.0")"
+  arch="$(uname -m)"; [[ "$arch" == "aarch64" ]] && arch="arm64" || arch="amd64"
+  info "下载 tsudoku v$ver ..."
+  curl -fL --max-time 180 -o "$SUDOKU_BIN.tmp" \
+    "https://github.com/SUDOKU-ASCII/tsudoku/releases/download/v$ver/tsudoku-linux-$arch" \
+    || { rm -f "$SUDOKU_BIN.tmp"; err "tsudoku 下载失败"; return 1; }
+  install -m 755 "$SUDOKU_BIN.tmp" "$SUDOKU_BIN"; rm -f "$SUDOKU_BIN.tmp"
+}
+gen_sudoku_config() {
+  jq -n --argjson p "$(jq -c .protocols.sudoku "$PM_STATE")" '{
+    listen:(":" + ($p.port|tostring)),
+    "private-key":$p.server_private,
+    users:[{alias:"user", key:$p.credential}],
+    fallback:"127.0.0.1:80"}' >"$PM_HOME/sudoku.json"
+  chmod 600 "$PM_HOME/sudoku.json"
+}
+add_sudoku() {
+  already sudoku "Sudoku" && return 0
+  install_sudoku || return 1
+  local port srv usr spub spriv upriv cred
+  port="$(ask_port both "Sudoku v2")" || return 1
+  srv="$("$SUDOKU_BIN" keygen)"; usr="$("$SUDOKU_BIN" keygen)"
+  spriv="$(awk '/^private-key:/{print $2}' <<<"$srv")"
+  spub="$(awk '/^public-key:/{print $2}' <<<"$srv")"
+  upriv="$(awk '/^private-key:/{print $2}' <<<"$usr")"
+  cred="$(awk '/^credential:/{print $2}' <<<"$usr")"
+  [[ -n "$spriv" && -n "$spub" && -n "$upriv" && -n "$cred" ]] \
+    || { err "Sudoku 密钥生成失败"; return 1; }
+  proto_set sudoku "$(jq -n --argjson port "$port" --arg spriv "$spriv" \
+    --arg spub "$spub" --arg upriv "$upriv" --arg cred "$cred" \
+    '{net:"both",port:$port,server_private:$spriv,server_public:$spub,
+      user_private:$upriv,credential:$cred}')"
+  apply_all && { ok "Sudoku v2 已安装（Rift/FlClash 可用，TCP+UDP 同端口）"; show_nodes; }
+}
+
+add_masque() {
+  already masque "MASQUE" && return 0
+  ensure_cert || return 1
+  local port; port="$(ask_port udp "MASQUE(HTTP/3)")" || return 1
+  proto_set masque "$(jq -n --argjson port "$port" --arg pw "$(rand_pass)" \
+    '{net:"udp",port:$port,username:"user",password:$pw}')"
+  apply_all && { ok "MASQUE 已安装（sing-box 1.15 masque-server 端点）"; show_nodes; }
+}
+
+add_wireguard() {
+  already wireguard "WireGuard" && return 0
+  command -v wg >/dev/null || { err "未找到 wg，请先装 wireguard-tools"; return 1; }
+  local port s_priv c_priv
+  port="$(ask_port udp "WireGuard")" || return 1
+  s_priv="$(wg genkey)"; c_priv="$(wg genkey)"
+  proto_set wireguard "$(jq -n --argjson port "$port" \
+    --arg sp "$s_priv" --arg spu "$(wg pubkey <<<"$s_priv")" \
+    --arg cp "$c_priv" --arg cpu "$(wg pubkey <<<"$c_priv")" \
+    --arg psk "$(wg genpsk)" \
+    '{net:"udp",port:$port,server_private:$sp,server_public:$spu,
+      client_private:$cp,client_public:$cpu,preshared:$psk}')"
+  apply_all && { ok "WireGuard 已安装"; show_nodes; }
+}
+
+# ---------- 节点输出 ----------
+node_host() { # TLS 协议优先域名（与证书一致），其余公网 IPv4
+  local d; d="$(state_get '.domain')"
+  if [[ -n "$d" && "$(state_get '.cert_mode')" == acme-* ]]; then printf '%s' "$d";
+  else state_get '.public_ipv4'; fi
+}
+insecure_flag() { [[ "$(state_get '.cert_insecure')" == "true" ]] && printf '1' || printf '0'; }
+
+show_nodes() {
+  local host v4 v6 ins; host="$(node_host)"; v4="$(state_get '.public_ipv4')"
+  v6="$(state_get '.public_ipv6')"; ins="$(insecure_flag)"
+  echo; echo "========== 节点信息（请妥善保存，含密钥）=========="
+  local links=()
+  if proto_exists vless_vision; then
+    local p; p="$(jq -c .protocols.vless_vision "$PM_STATE")"
+    links+=("vless://$(jq -r .uuid <<<"$p")@${v4}:$(jq -r .port <<<"$p")?encryption=none&flow=xtls-rprx-vision&security=reality&sni=$(jq -r .target <<<"$p")&fp=chrome&pbk=$(jq -r .public_key <<<"$p")&sid=$(jq -r .short_id <<<"$p")&type=tcp#PM-VLESS-Vision")
+  fi
+  if proto_exists vless_xhttp; then
+    local p; p="$(jq -c .protocols.vless_xhttp "$PM_STATE")"
+    links+=("vless://$(jq -r .uuid <<<"$p")@${v4}:$(jq -r .port <<<"$p")?encryption=none&security=reality&sni=$(jq -r .target <<<"$p")&fp=chrome&pbk=$(jq -r .public_key <<<"$p")&sid=$(jq -r .short_id <<<"$p")&type=xhttp&path=$(urlenc "$(jq -r .path <<<"$p")")&mode=auto#PM-VLESS-XHTTP")
+  fi
+  if proto_exists hysteria2; then
+    local p; p="$(jq -c .protocols.hysteria2 "$PM_STATE")"
+    links+=("hysteria2://$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&insecure=${ins}&alpn=h3#PM-Hysteria2")
+  fi
+  if proto_exists anytls; then
+    local p; p="$(jq -c .protocols.anytls "$PM_STATE")"
+    links+=("anytls://$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&insecure=${ins}#PM-AnyTLS")
+  fi
+  if proto_exists trojan; then
+    local p; p="$(jq -c .protocols.trojan "$PM_STATE")"
+    links+=("trojan://$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&allowInsecure=${ins}&type=tcp&security=tls#PM-Trojan")
+  fi
+  if proto_exists shadowsocks; then
+    local p; p="$(jq -c .protocols.shadowsocks "$PM_STATE")"
+    links+=("ss://$(jq -r .method <<<"$p"):$(urlenc "$(jq -r .password <<<"$p")")@${v4}:$(jq -r .port <<<"$p")#PM-Shadowsocks")
+  fi
+  if proto_exists vmess; then
+    local p vj; p="$(jq -c .protocols.vmess "$PM_STATE")"
+    vj="$(jq -cn --arg add "$host" --argjson port "$(jq -r .port <<<"$p")" \
+      --arg id "$(jq -r .uuid <<<"$p")" --arg path "$(jq -r .path <<<"$p")" \
+      --arg host "$host" \
+      '{v:"2",ps:"PM-VMess",add:$add,port:($port|tostring),id:$id,aid:"0",
+        scy:"auto",net:"ws",type:"none",host:$host,path:$path,tls:"tls",
+        sni:$host,alpn:""}' | base64 -w0)"
+    links+=("vmess://$vj")
+  fi
+  if proto_exists socks; then
+    local p; p="$(jq -c .protocols.socks "$PM_STATE")"
+    links+=("socks://$(jq -r .username <<<"$p"):$(jq -r .password <<<"$p")@${v4}:$(jq -r .port <<<"$p")#PM-SOCKS")
+  fi
+  if proto_exists http; then
+    local p; p="$(jq -c .protocols.http "$PM_STATE")"
+    links+=("http://$(jq -r .username <<<"$p"):$(jq -r .password <<<"$p")@${v4}:$(jq -r .port <<<"$p")#PM-HTTP")
+  fi
+  if proto_exists ssh; then
+    local p; p="$(jq -c .protocols.ssh "$PM_STATE")"
+    links+=("ssh://$(jq -r .username <<<"$p"):$(jq -r .password <<<"$p")@${v4}:$(jq -r .port <<<"$p")#PM-SSH")
+  fi
+  if proto_exists shadowtls; then
+    local p; p="$(jq -c .protocols.shadowtls "$PM_STATE")"
+    links+=("ss://$(jq -r .inner_method <<<"$p"):$(urlenc "$(jq -r .inner_password <<<"$p")")@${v4}:$(jq -r .port <<<"$p")?plugin=$(urlenc "shadow-tls;host=$(jq -r .target <<<"$p");password=$(jq -r .password <<<"$p");version=3")#PM-ShadowTLS")
+  fi
+  if proto_exists tuic; then
+    local p; p="$(jq -c .protocols.tuic "$PM_STATE")"
+    links+=("tuic://$(jq -r .uuid <<<"$p"):$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&alpn=h3&congestion_control=bbr&allow_insecure=${ins}#PM-TUIC")
+  fi
+  if proto_exists snell; then
+    local p; p="$(jq -c .protocols.snell "$PM_STATE")"
+    links+=("snell://$(jq -r .psk <<<"$p")@$v4:$(jq -r .port <<<"$p")?version=$(jq -r .version <<<"$p")#PM-Snell")
+  fi
+  if proto_exists naive; then
+    local p; p="$(jq -c .protocols.naive "$PM_STATE")"
+    links+=("naive+https://$(jq -r .username <<<"$p"):$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")#PM-Naive")
+  fi
+
+  local l; for l in "${links[@]:-}"; do [[ -n "$l" ]] && echo "$l"; done
+  [[ -n "$v6" ]] && info "IPv6 可用（$v6）：把链接里的 IPv4 换成 [$v6] 即为 IPv6 节点，TLS 协议用域名则自动双栈"
+  if proto_exists wireguard; then
+    local p; p="$(jq -c .protocols.wireguard "$PM_STATE")"
+    local wgaddr="10.66.66.2/32" wgallow="0.0.0.0/0"
+    [[ "$(state_get '.wg_ipv6')" == "false" ]] || { wgaddr="10.66.66.2/32, fd66:66::2/128"; wgallow="0.0.0.0/0, ::/0"; }
+    echo "----- WireGuard 客户端配置（存为 pm-wg.conf 导入）-----"
+    cat <<EOF
+[Interface]
+PrivateKey = $(jq -r .client_private <<<"$p")
+Address = $wgaddr
+DNS = 223.5.5.5, 1.1.1.1
+
+[Peer]
+PublicKey = $(jq -r .server_public <<<"$p")
+PresharedKey = $(jq -r .preshared <<<"$p")
+Endpoint = ${v4}:$(jq -r .port <<<"$p")
+AllowedIPs = $wgallow
+PersistentKeepalive = 25
+EOF
+  fi
+  if proto_exists sudoku; then
+    local sp; sp="$(jq -c .protocols.sudoku "$PM_STATE")"
+    local payload
+    echo "Sudoku v2: sudoku://$(jq -r .user_private <<<"$sp")@$host:$(jq -r .port <<<"$sp")?server_key=$(jq -r .server_public <<<"$sp")&httpmask_disable=true#PM-Sudoku"
+    echo "  服务器 $host  端口 $(jq -r .port <<<"$sp")  表格类型 prefer_ascii  填充率 0  UDP on"
+  fi
+
+  if proto_exists masque; then
+    local p; p="$(jq -c .protocols.masque "$PM_STATE")"
+    echo "----- MASQUE 客户端配置（sing-box/Rift endpoints 片段）-----"
+    jq -n --arg host "$host" --argjson port "$(jq -r .port <<<"$p")" \
+      --arg user "$(jq -r .username <<<"$p")" --arg pw "$(jq -r .password <<<"$p")" \
+      --argjson ins "$([[ "$ins" == "1" ]] && echo true || echo false)" \
+      '{endpoints:[{type:"masque-client",tag:"masque-out",server:$host,
+        server_port:$port,username:$user,password:$pw,
+        tls:{enabled:true,server_name:$host,insecure:$ins}}]}'
+  fi
+
+  echo "======================================================"
+  if command -v qrencode >/dev/null && [[ -t 0 && ${#links[@]} -gt 0 ]]; then
+    [[ "$(ask '显示节点二维码？[y/N] ')" =~ ^[Yy]$ ]] || return 0
+    for l in "${links[@]}"; do echo "$l"; qrencode -t ANSIUTF8 "$l"; done
+  fi
+}
+
+show_mihomo() {
+  local host v4 ins; host="$(node_host)"; v4="$(state_get '.public_ipv4')"
+  ins="$(insecure_flag)"; local skip=false; [[ "$ins" == "1" ]] && skip=true
+  echo "# mihomo / Nikki 节点片段（粘到 proxies: 下）"
+  if proto_exists vless_vision; then local p; p="$(jq -c .protocols.vless_vision "$PM_STATE")"
+    cat <<EOF
+  - name: PM-VLESS-Vision
+    type: vless
+    server: $v4
+    port: $(jq -r .port <<<"$p")
+    uuid: $(jq -r .uuid <<<"$p")
+    flow: xtls-rprx-vision
+    tls: true
+    udp: true
+    servername: $(jq -r .target <<<"$p")
+    client-fingerprint: chrome
+    reality-opts:
+      public-key: $(jq -r .public_key <<<"$p")
+      short-id: $(jq -r .short_id <<<"$p")
+EOF
+  fi
+  if proto_exists hysteria2; then local p; p="$(jq -c .protocols.hysteria2 "$PM_STATE")"
+    cat <<EOF
+  - name: PM-Hysteria2
+    type: hysteria2
+    server: $host
+    port: $(jq -r .port <<<"$p")
+    password: $(jq -r .password <<<"$p")
+    sni: $host
+    skip-cert-verify: $skip
+    alpn: [h3]
+EOF
+  fi
+  if proto_exists anytls; then local p; p="$(jq -c .protocols.anytls "$PM_STATE")"
+    cat <<EOF
+  - name: PM-AnyTLS
+    type: anytls
+    server: $host
+    port: $(jq -r .port <<<"$p")
+    password: $(jq -r .password <<<"$p")
+    sni: $host
+    skip-cert-verify: $skip
+    udp: true
+EOF
+  fi
+  if proto_exists trojan; then local p; p="$(jq -c .protocols.trojan "$PM_STATE")"
+    cat <<EOF
+  - name: PM-Trojan
+    type: trojan
+    server: $host
+    port: $(jq -r .port <<<"$p")
+    password: $(jq -r .password <<<"$p")
+    sni: $host
+    skip-cert-verify: $skip
+    udp: true
+EOF
+  fi
+  if proto_exists shadowsocks; then local p; p="$(jq -c .protocols.shadowsocks "$PM_STATE")"
+    cat <<EOF
+  - name: PM-Shadowsocks
+    type: ss
+    server: $v4
+    port: $(jq -r .port <<<"$p")
+    cipher: $(jq -r .method <<<"$p")
+    password: $(jq -r .password <<<"$p")
+    udp: true
+EOF
+  fi
+
+  if proto_exists vmess; then local p; p="$(jq -c .protocols.vmess "$PM_STATE")"
+    cat <<EOF
+  - name: PM-VMess
+    type: vmess
+    server: $host
+    port: $(jq -r .port <<<"$p")
+    uuid: $(jq -r .uuid <<<"$p")
+    alterId: 0
+    cipher: auto
+    udp: true
+    tls: true
+    skip-cert-verify: $skip
+    servername: $host
+    network: ws
+    ws-opts:
+      path: $(jq -r .path <<<"$p")
+      headers: {Host: $host}
+EOF
+  fi
+  if proto_exists tuic; then local p; p="$(jq -c .protocols.tuic "$PM_STATE")"
+    cat <<EOF
+  - name: PM-TUIC
+    type: tuic
+    server: $host
+    port: $(jq -r .port <<<"$p")
+    uuid: $(jq -r .uuid <<<"$p")
+    password: $(jq -r .password <<<"$p")
+    sni: $host
+    alpn: [h3]
+    skip-cert-verify: $skip
+    congestion-controller: bbr
+EOF
+  fi
+  if proto_exists snell; then local p; p="$(jq -c .protocols.snell "$PM_STATE")"
+    cat <<EOF
+  - name: PM-Snell
+    type: snell
+    server: $v4
+    port: $(jq -r .port <<<"$p")
+    psk: $(jq -r .psk <<<"$p")
+    version: $(jq -r .version <<<"$p")
+    udp: true
+EOF
+  fi
+  if proto_exists shadowtls; then local p; p="$(jq -c .protocols.shadowtls "$PM_STATE")"
+    cat <<EOF
+  - name: PM-ShadowTLS
+    type: ss
+    server: $v4
+    port: $(jq -r .port <<<"$p")
+    cipher: $(jq -r .inner_method <<<"$p")
+    password: $(jq -r .inner_password <<<"$p")
+    udp: true
+    plugin: shadow-tls
+    plugin-opts:
+      host: $(jq -r .target <<<"$p")
+      password: $(jq -r .password <<<"$p")
+      version: 3
+EOF
+  fi
+  if proto_exists socks; then local p; p="$(jq -c .protocols.socks "$PM_STATE")"
+    cat <<EOF
+  - name: PM-SOCKS
+    type: socks5
+    server: $v4
+    port: $(jq -r .port <<<"$p")
+    username: $(jq -r .username <<<"$p")
+    password: $(jq -r .password <<<"$p")
+    udp: true
+EOF
+  fi
+  if proto_exists http; then local p; p="$(jq -c .protocols.http "$PM_STATE")"
+    cat <<EOF
+  - name: PM-HTTP
+    type: http
+    server: $v4
+    port: $(jq -r .port <<<"$p")
+    username: $(jq -r .username <<<"$p")
+    password: $(jq -r .password <<<"$p")
+EOF
+  fi
+  if proto_exists ssh; then local p; p="$(jq -c .protocols.ssh "$PM_STATE")"
+    cat <<EOF
+  - name: PM-SSH
+    type: ssh
+    server: $v4
+    port: $(jq -r .port <<<"$p")
+    username: $(jq -r .username <<<"$p")
+    password: $(jq -r .password <<<"$p")
+EOF
+  fi
+  if proto_exists sudoku; then
+    local sp; sp="$(jq -c .protocols.sudoku "$PM_STATE")"
+    cat <<EOF
+  - name: Sudoku
+    type: sudoku
+    server: $host
+    port: $(jq -r .port <<<"$sp")
+    key: "$(jq -r .user_private <<<"$sp")"
+    server-key: "$(jq -r .server_public <<<"$sp")"
+    table-type: prefer_ascii
+    padding-rate: 0
+EOF
+  fi
+  proto_exists naive && warn "Naive 的 mihomo 不支持，请用分享链接导入 sing-box 系客户端（Rift 等）"
+  proto_exists vless_xhttp && warn "VLESS-XHTTP 的 mihomo 片段请用分享链接导入（各版本 xhttp 字段不一）"
+}
+
+# ---------- 管理 ----------
+declare -A PROTO_NAMES=(
+  [vless_vision]="VLESS-REALITY-Vision" [vless_xhttp]="VLESS-REALITY-XHTTP"
+  [hysteria2]="Hysteria2" [anytls]="AnyTLS" [trojan]="Trojan"
+  [shadowsocks]="Shadowsocks" [wireguard]="WireGuard"
+  [vmess]="VMess-WS-TLS" [socks]="SOCKS" [http]="HTTP" [ssh]="SSH" [masque]="MASQUE"
+  [shadowtls]="ShadowTLS" [tuic]="TUIC" [snell]="Snell" [naive]="Naive" [sudoku]="Sudoku"
+)
+installed_keys() { jq -r '.protocols | keys[]' "$PM_STATE"; }
+
+show_status() {
+  local xv="未安装" sv="未安装"
+  [[ -x "$XRAY_BIN" ]] && xv="$("$XRAY_BIN" version 2>/dev/null | head -1)"
+  [[ -x "$SINGBOX_BIN" ]] && sv="$("$SINGBOX_BIN" version 2>/dev/null | head -1)"
+  echo "proxy-menu v$SCRIPT_VERSION  已装 Xray：$xv  已装 sing-box：$sv"
+  [[ -n "$XRAY_VERSION$SINGBOX_VERSION" ]] && \
+    echo "目标版本（自动追最新）：Xray v$XRAY_VERSION / sing-box v$SINGBOX_VERSION"
+  echo "公网 IPv4：$(state_get '.public_ipv4')  IPv6：$(state_get '.public_ipv6')"
+  echo "证书：$(state_get '.cert_mode') $(state_get '.domain') 到期 $(cert_expiry)"
+  local k
+  if [[ -z "$(installed_keys)" ]]; then echo "尚未安装任何协议"; return; fi
+  for k in $(installed_keys); do
+    printf '  %-24s %s/%s\n' "${PROTO_NAMES[$k]:-$k}" \
+      "$(proto_get "$k" net)" "$(proto_get "$k" port)"
+  done
+  local s
+  for s in xray singbox; do
+    printf '  服务 proxy-menu-%s：%s\n' "$s" \
+      "$(systemctl is-active "proxy-menu-$s" 2>/dev/null || echo 未运行)"
+  done
+}
+
+pick_installed() { # 输出选中的协议键
+  local keys=() k i=1
+  for k in $(installed_keys); do keys+=("$k"); echo "  $i) ${PROTO_NAMES[$k]:-$k}（$(proto_get "$k" port)）" >&2; i=$((i+1)); done
+  [[ ${#keys[@]} -gt 0 ]] || { warn "尚未安装任何协议"; return 1; }
+  local n; n="$(ask '选择编号：')"
+  [[ "$n" =~ ^[0-9]+$ ]] && (( n >= 1 && n <= ${#keys[@]} )) || { err "编号无效"; return 1; }
+  printf '%s' "${keys[$((n-1))]}"
+}
+remove_proto() {
+  local k; k="$(pick_installed)" || return 1
+  [[ "$(ask "确认删除 ${PROTO_NAMES[$k]:-$k}？[y/N] ")" =~ ^[Yy]$ ]] || return 0
+  proto_del "$k"; apply_all && ok "已删除 ${PROTO_NAMES[$k]:-$k}"
+}
+change_port() {
+  local k net port; k="$(pick_installed)" || return 1
+  net="$(proto_get "$k" net)"; [[ "$net" == "both" ]] && net=tcp
+  port="$(ask_port "$net" "${PROTO_NAMES[$k]:-$k}")" || return 1
+  local tmp; tmp="$(mktemp)"
+  jq --arg k "$k" --argjson p "$port" '.protocols[$k].port = $p' "$PM_STATE" >"$tmp" \
+    && mv "$tmp" "$PM_STATE" && chmod 600 "$PM_STATE"
+  apply_all && { ok "端口已改为 $port，记得更新客户端和安全组"; show_nodes; }
+}
+change_target() {
+  local k other target
+  echo "  1) VLESS-REALITY-Vision"; echo "  2) VLESS-REALITY-XHTTP"
+  case "$(ask '选择：')" in
+    1) k=vless_vision; other="$(proto_get vless_xhttp target)" ;;
+    2) k=vless_xhttp; other="$(proto_get vless_vision target)" ;;
+    *) err "选择无效"; return 1 ;;
+  esac
+  proto_exists "$k" || { err "${PROTO_NAMES[$k]} 未安装"; return 1; }
+  target="$(pick_target "$other")" || return 1
+  local tmp; tmp="$(mktemp)"
+  jq --arg k "$k" --arg t "$target" '.protocols[$k].target = $t' "$PM_STATE" >"$tmp" \
+    && mv "$tmp" "$PM_STATE" && chmod 600 "$PM_STATE"
+  apply_all && { ok "伪装目标已换为 $target，客户端 SNI 同步更新"; show_nodes; }
+}
+update_cores() {
+  [[ -n "$XRAY_VERSION$SINGBOX_VERSION" ]] || resolve_versions
+  info "更新核心到最新版（Xray v$XRAY_VERSION / sing-box v$SINGBOX_VERSION），失败自动回滚"
+  [[ "$(ask '确认更新？[y/N] ')" =~ ^[Yy]$ ]] || { info "已取消更新"; return 0; }
+  local b; b="$(mktemp -d)"
+  [[ -x "$XRAY_BIN" ]] && cp "$XRAY_BIN" "$b/xray"
+  [[ -x "$SINGBOX_BIN" ]] && cp "$SINGBOX_BIN" "$b/sing-box"
+  rm -f "$XRAY_BIN" "$SINGBOX_BIN"
+  if apply_all; then ok "核心已更新"; else
+    warn "更新失败，回滚旧核心"
+    [[ -f "$b/xray" ]] && install -m 755 "$b/xray" "$XRAY_BIN"
+    [[ -f "$b/sing-box" ]] && install -m 755 "$b/sing-box" "$SINGBOX_BIN"
+    apply_all
+  fi
+  rm -rf "$b"
+}
+backup_all() {
+  local f="/root/proxy-menu-backup-$(date +%Y%m%d-%H%M%S).tar.gz"
+  tar -czf "$f" -C / "${PM_HOME#/}" 2>/dev/null && chmod 600 "$f"
+  ok "备份完成：$f（含密钥和证书，请存到安全处，不要放共享/云盘明文）"
+}
+uninstall_all() {
+  [[ "$(ask '确认卸载 proxy-menu（服务、核心、防火墙规则）？[y/N] ')" =~ ^[Yy]$ ]] || return 0
+  svc xray stop; svc singbox stop
+  systemctl disable --now wg-quick@pm-wg0 proxy-menu-sshd proxy-menu-cert.timer \
+    proxy-menu-firewall >/dev/null 2>&1 || true
+  nft delete table inet proxy_menu 2>/dev/null || true
+  rm -f "$PM_SYSTEMD_DIR"/proxy-menu-*.service "$PM_SYSTEMD_DIR"/proxy-menu-*.timer
+  rm -f "$XRAY_BIN" "$SINGBOX_BIN" "$PM_WG_CONF"
+  systemctl daemon-reload 2>/dev/null || true
+  if [[ "$(ask '连同配置/证书/密钥一起删除？[y/N] ')" =~ ^[Yy]$ ]]; then
+    rm -rf "$PM_HOME"; ok "已全部卸载"
+  else
+    ok "已卸载，配置保留在 $PM_HOME（重装脚本可恢复）"
+  fi
+}
+
+# ---------- 自测（本地验证配置生成，不碰系统服务） ----------
+selftest() {
+  PM_NO_SYSTEMD=1; export PM_NO_SYSTEMD
+  PM_WG_CONF="$PM_HOME/pm-wg0.conf"
+  state_init
+  state_set_str '.public_ipv4' '203.0.113.10'
+  state_set_str '.public_ipv6' '2001:db8::10'
+  state_set_str '.domain' 'node.example.com'
+  state_set_str '.cert_mode' 'acme-http'
+  mkdir -p "$PM_CERT_DIR"
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+    -keyout "$PM_CERT_DIR/privkey.pem" -out "$PM_CERT_DIR/fullchain.pem" \
+    -days 1 -subj "/CN=node.example.com" >/dev/null 2>&1
+  proto_set vless_vision '{"net":"tcp","port":23456,"uuid":"11111111-2222-3333-4444-555555555555","private_key":"OLvfs6c8KctMZd7333Rwp3u9sMvEAxC5ugtdKgxMZn4","public_key":"lFfM2tpf4dvXFkrGrj1Mt-tTLsHn6vO_OVK49z1H8jE","short_id":"0123456789abcdef","target":"www.samsung.com","path":"/abcd"}'
+  proto_set vless_xhttp '{"net":"tcp","port":23457,"uuid":"11111111-2222-3333-4444-555555555556","private_key":"OLvfs6c8KctMZd7333Rwp3u9sMvEAxC5ugtdKgxMZn4","public_key":"lFfM2tpf4dvXFkrGrj1Mt-tTLsHn6vO_OVK49z1H8jE","short_id":"0123456789abcde0","target":"dl.google.com","path":"/ef01"}'
+  proto_set hysteria2 '{"net":"udp","port":23458,"password":"testpass123"}'
+  proto_set anytls '{"net":"tcp","port":23459,"password":"testpass123"}'
+  proto_set trojan '{"net":"tcp","port":23460,"password":"testpass123"}'
+  proto_set shadowsocks '{"net":"both","port":23461,"method":"2022-blake3-aes-128-gcm","password":"MDEyMzQ1Njc4OWFiY2RlZg=="}'
+  proto_set wireguard '{"net":"udp","port":23462,"server_private":"c2VydmVyLXByaXZhdGUta2V5LWZvci10ZXN0LW9ubHk=","server_public":"c2VydmVyLXB1YmxpYy1rZXktZm9yLXRlc3Qtb25seQ==","client_private":"Y2xpZW50LXByaXZhdGUta2V5LWZvci10ZXN0LW9ubHk=","client_public":"Y2xpZW50LXB1YmxpYy1rZXktZm9yLXRlc3Qtb25seQ==","preshared":"cHJlc2hhcmVkLWtleS1mb3ItdGVzdC1vbmx5LXBzay0="}'
+  proto_set vmess '{"net":"tcp","port":23463,"uuid":"dd967647-5ce1-4bd0-9315-e31dd6016f2b","path":"/abcd1234"}'
+  proto_set socks '{"net":"tcp","port":23464,"username":"user","password":"testpass123"}'
+  proto_set http '{"net":"tcp","port":23465,"username":"user","password":"testpass123"}'
+  proto_set ssh '{"net":"tcp","port":23466,"username":"pmssh","password":"testpass123"}'
+  proto_set shadowtls '{"net":"tcp","port":23467,"password":"testpass123","target":"www.nvidia.com","inner_port":23477,"inner_method":"2022-blake3-aes-128-gcm","inner_password":"MDEyMzQ1Njc4OWFiY2RlZg=="}'
+  proto_set tuic '{"net":"udp","port":23468,"uuid":"dd967647-5ce1-4bd0-9315-e31dd6016f2b","password":"testpass123"}'
+  proto_set snell '{"net":"tcp","port":23469,"version":4,"psk":"testpsk123456789"}'
+  proto_set naive '{"net":"tcp","port":23470,"username":"user","password":"testpass123"}'
+
+  proto_set masque '{"net":"udp","port":23471,"username":"user","password":"testpass123"}'
+  gen_xray_config && jq -e '.inbounds | length == 1' "$PM_HOME/xray.json" >/dev/null \
+    && ok "xray.json 生成正确（仅 XHTTP 1 个入站）" || { err "xray.json 失败"; return 1; }
+  gen_singbox_config && jq -e '.inbounds | length == 13' "$PM_HOME/singbox.json" >/dev/null \
+    && ok "singbox.json 生成正确（13 个入站 + MASQUE 端点）" || { err "singbox.json 失败"; return 1; }
+  gen_wg_config && grep -q 'ListenPort = 23462' "$PM_WG_CONF" \
+    && ok "WireGuard 配置生成正确" || { err "WireGuard 配置失败"; return 1; }
+  port_in_use tcp 23456 && ok "端口占用检测（状态内）正确" || { err "端口检测失败"; return 1; }
+  local rp; rp="$(random_port tcp)"
+  [[ "$rp" =~ ^[0-9]+$ ]] && (( rp >= 10000 )) && ok "随机端口 $rp" || { err "随机端口失败"; return 1; }
+  show_nodes </dev/null
+  show_mihomo
+  ok "自测通过"
+}
+
+# ---------- 菜单 ----------
+menu() {
+  while true; do
+    echo
+    echo "===== proxy-menu v$SCRIPT_VERSION（Debian 12/13）====="
+    show_status
+    cat <<'MENU'
+-- 添加协议（sing-box 原生，菜单选装）--
+  1) VLESS-REALITY-Vision    2) VLESS-REALITY-XHTTP（Xray 服务端）
+  3) VMess-WS-TLS            4) Trojan
+  5) Shadowsocks             6) SOCKS
+  7) HTTP                    8) SSH（OpenSSH 独立实例）
+  9) ShadowTLS              10) AnyTLS
+ 11) Hysteria2              12) TUIC
+ 13) Snell                  14) MASQUE（sing-box 1.15）
+ 15) Naive                  16) Sudoku v2（tsudoku）
+ 17) WireGuard（内核）
+-- 管理 --
+ 18) 查看节点链接           19) 查看 mihomo/Nikki 片段
+ 20) 删除协议               21) 改端口
+ 22) 换伪装目标域名         23) 更新核心（最新版，可回滚）
+ 24) 备份配置               25) 卸载
+  0) 退出
+MENU
+    case "$(ask '选择：')" in
+      1) add_vless vision ;; 2) add_vless xhttp ;;
+      3) add_vmess ;; 4) add_tls_proto trojan Trojan tcp ;;
+      5) add_shadowsocks ;; 6) add_auth_proto socks ;;
+      7) add_auth_proto http ;; 8) add_ssh ;;
+      9) add_shadowtls ;; 10) add_tls_proto anytls AnyTLS tcp ;;
+      11) add_tls_proto hysteria2 Hysteria2 udp ;; 12) add_tuic ;;
+      13) add_snell ;; 14) add_masque ;;
+      15) add_naive ;; 16) add_sudoku ;; 17) add_wireguard ;;
+      18) show_nodes ;; 19) show_mihomo ;;
+      20) remove_proto ;; 21) change_port ;; 22) change_target ;;
+      23) update_cores ;; 24) backup_all ;; 25) uninstall_all ;;
+      0) exit 0 ;;
+      *) warn "选择无效" ;;
+    esac
+  done
+}
+
+init_env() {
+  check_system || exit 1
+  install_deps || { err "依赖安装失败"; exit 1; }
+  resolve_versions
+  state_init
+  [[ -n "$(state_get '.public_ipv4')" ]] || refresh_public_ips
+}
+
+main() {
+  case "${1:-menu}" in
+    menu) init_env; menu ;;
+    nodes) state_init; show_nodes ;;
+    apply) init_env; apply_all ;;
+    mihomo) state_init; show_mihomo ;;
+    status) state_init; show_status ;;
+    update) init_env; update_cores ;;
+    backup) state_init; backup_all ;;
+    uninstall) init_env; uninstall_all ;;
+    selftest) selftest ;;
+    version) resolve_versions; echo "proxy-menu v$SCRIPT_VERSION (Xray v$XRAY_VERSION / sing-box v$SINGBOX_VERSION)" ;;
+    *) echo "用法：$0 [menu|nodes|mihomo|status|apply|update|backup|uninstall|selftest|version]" ;;
+  esac
+}
+main "$@"
