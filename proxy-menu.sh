@@ -39,7 +39,7 @@ ask_secret() { local p="$1" v; read -r -s -p "$p" v; echo >&2; printf '%s' "$v";
 
 # ---------- 状态 ----------
 state_init() {
-  mkdir -p "$PM_HOME" "$PM_CERT_DIR"
+  mkdir -p "$PM_HOME" "$PM_CERT_DIR" "$PM_BIN_DIR"
   chmod 700 "$PM_HOME" 2>/dev/null || true
   if [[ ! -f "$PM_STATE" ]]; then
     cat >"$PM_STATE" <<'JSON'
