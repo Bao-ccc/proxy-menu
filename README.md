@@ -25,8 +25,9 @@ curl -fsSL https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main/proxy-menu.
 - **Snell**：sing-box 入站 version 5、节点链接 version 4。v4/v5 线协议相同
   （v5 只多 QUIC Proxy 模式，sing-box 故意不支持），sing-box 入站只接受
   5/6、出站只接受 4/6，故链接写 4 供 Rift/mihomo 等 v4 客户端直连。
-- **Sudoku**：tsudoku v2 独立核心（自动取最新版），TCP+UDP 同端口；
-  节点链接为 `sudoku://用户私钥@域名:端口?server_key=服务器公钥&httpmask_disable=true`。
+- **Sudoku**：tsudoku v2 独立核心（自动取最新版），TCP+UDP 同端口，
+  服务端同时接受无伪装与 HTTP 伪装（httpht），输出两条链接
+  （`httpmask_disable=true` / `false`），客户端按支持情况选。
 - **WireGuard**：内核 wg-quick + nft NAT；本机禁用 IPv6 时自动只配 IPv4。
 - **MASQUE**：sing-box 1.15 的 masque-server 端点（CONNECT-IP/HTTP3），
   客户端片段在节点输出里。切稳定线 1.14.x 时此项不可用。
