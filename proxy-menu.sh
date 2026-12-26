@@ -166,9 +166,9 @@ ask_port() { # ask_port <tcp|udp> <协议名> -> 输出端口
 test_target() {
   local d="$1" out ver code loc host t
   out="$(curl -sI --tlsv1.3 --http2 --max-time 10 \
-    -o /dev/null -w '%{http_version} %{http_code} %{redirect_url} %{time_appconnect}' \
+    -o /dev/null -w '%{http_version}|%{http_code}|%{redirect_url}|%{time_appconnect}' \
     "https://$d/" 2>/dev/null)" || return 1
-  read -r ver code loc t <<<"$out"
+  IFS='|' read -r ver code loc t <<<"$out"
   [[ "$ver" == "2" ]] || return 1
   if [[ -n "${loc:-}" ]]; then
     host="$(sed -E 's#https?://([^/]+)/?.*#\1#' <<<"$loc")"
