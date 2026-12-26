@@ -3,6 +3,14 @@
 菜单选装、端口随机或自填、证书自动申请续期、伪装目标候选池实测。
 参考 yonggekkk/sing-box-yg、fscarmen/sing-box、233boy 的做法整合，不 fork 核心。
 
+## 一键安装
+
+Debian 12/13 VPS 上 root 执行，进菜单勾哪个装哪个：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main/proxy-menu.sh -o proxy-menu.sh && bash proxy-menu.sh
+```
+
 ## 架构
 
 - **sing-box 是主力核心**，与手机客户端 Rift 同核。版本不写死：安装/更新时
@@ -27,8 +35,6 @@
 ## 用法
 
 ```bash
-# 上传 proxy-menu.sh 到 VPS 后：
-chmod +x proxy-menu.sh
 ./proxy-menu.sh          # 进菜单
 ./proxy-menu.sh nodes    # 查看节点链接
 ./proxy-menu.sh mihomo   # 查看 mihomo/Nikki 节点片段
