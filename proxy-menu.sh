@@ -26,6 +26,8 @@ SUDOKU_BIN="$PM_BIN_DIR/sudoku"
 TARGET_POOL=(
   www.samsung.com dl.google.com www.nvidia.com developer.nvidia.com
   www.ti.com slack.com www.autodesk.com www.intel.com addons.mozilla.org
+  www.sony.co.jp www.softbank.jp www.hkt.com www.asus.com
+  www.gigabyte.com www.lg.com
 )
 
 # ---------- 输出 ----------

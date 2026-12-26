@@ -56,7 +56,9 @@ curl -fsSL https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main/proxy-menu.
   客户端强制真证书）。代理域名建议与博客等主站分开。
 - **伪装目标**（REALITY/ShadowTLS 偷证书）：候选池
   www.samsung.com、dl.google.com、www.nvidia.com、developer.nvidia.com、
-  www.ti.com、slack.com、www.autodesk.com、www.intel.com、addons.mozilla.org。
+  www.ti.com、slack.com、www.autodesk.com、www.intel.com、addons.mozilla.org，
+  亚太：www.sony.co.jp、www.softbank.jp（日）、www.hkt.com（港）、
+  www.asus.com、www.gigabyte.com（台）、www.lg.com（韩）。
   装时在 VPS 上实测 TLS 1.3/h2/延迟/跳转，挑合格里最快的；也可手动填
   （如 gateway.icloud.com，只提醒不拦截）。apple/icloud/microsoft 不进
   默认池——新版 Xray 对偷这些目标打印警告。
