@@ -14,8 +14,9 @@
   XHTTP 传输；用户自改的 Rift（sing-box 1.15 + 嫁接 XHTTP）可用，原版 Rift 不可用。
 - **SSH**：sing-box 只有 SSH 出站（客户端），服务端用系统 OpenSSH 独立实例，
   不动原有 SSH 登录端口。
-- **Snell**：官方 snell-server v4 独立运行（sing-box 1.15 的 snell 只支持 v5，
-  Rift/mihomo 等常见客户端只支持 v4，两边对不上）。
+- **Snell**：sing-box 入站 version 5、节点链接 version 4。v4/v5 线协议相同
+  （v5 只多 QUIC Proxy 模式，sing-box 故意不支持），sing-box 入站只接受
+  5/6、出站只接受 4/6，故链接写 4 供 Rift/mihomo 等 v4 客户端直连。
 - **Sudoku**：tsudoku v2 独立核心（自动取最新版），TCP+UDP 同端口；
   节点链接为 `sudoku://用户私钥@域名:端口?server_key=服务器公钥&httpmask_disable=true`。
 - **WireGuard**：内核 wg-quick + nft NAT；本机禁用 IPv6 时自动只配 IPv4。
@@ -61,7 +62,7 @@ chmod +x proxy-menu.sh
 - 2026-12-26 在真实 VPS（Debian 12，洛杉矶）全量试装 17 个协议，
   与已有 x-ui 并存互不干扰。14 个经手机 Rift 实测连接有流量：
   VLESS-Vision、VLESS-XHTTP、VMess、Trojan、Shadowsocks、SOCKS、HTTP、
-  ShadowTLS、AnyTLS、Hysteria2、TUIC、Snell v4、Naive、Sudoku v2。
+  ShadowTLS、AnyTLS、Hysteria2、TUIC、Snell、Naive、Sudoku v2。
 - SSH、WireGuard、MASQUE 服务端运行正常，未做客户端实测
   （无分享链接导入，MASQUE 需客户端支持 endpoints 片段）。
 - 生成的 singbox.json 经官方 sing-box 1.15.0-beta.6 `check` 校验通过；

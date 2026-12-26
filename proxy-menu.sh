@@ -20,7 +20,6 @@ PM_ACME_HOME="$PM_HOME/acme"
 XRAY_BIN="$PM_BIN_DIR/xray"
 SINGBOX_BIN="$PM_BIN_DIR/sing-box"
 SUDOKU_BIN="$PM_BIN_DIR/sudoku"
-SNELL_BIN="$PM_BIN_DIR/snell-server"
 
 # REALITY / ShadowTLS 伪装目标候选池（定版）。apple/icloud/microsoft 不进默认池：
 # 新版 Xray 对偷这些目标打印警告，称极易导致 IP 被封。手动填仍可装，只提醒不拦截。
@@ -492,19 +491,6 @@ LimitNOFILE=1048576
 [Install]
 WantedBy=multi-user.target
 EOF
-  cat >"$PM_SYSTEMD_DIR/proxy-menu-snell.service" <<EOF
-[Unit]
-Description=proxy-menu Snell
-After=network-online.target
-Wants=network-online.target
-[Service]
-ExecStart=$SNELL_BIN -c $PM_HOME/snell.conf
-Restart=on-failure
-RestartSec=3
-LimitNOFILE=1048576
-[Install]
-WantedBy=multi-user.target
-EOF
   systemctl daemon-reload 2>/dev/null || true
 }
 svc() { # svc <xray|singbox|sudoku> <restart|stop>
@@ -524,7 +510,7 @@ svc() { # svc <xray|singbox|sudoku> <restart|stop>
 # sing-box 是主力核心（与手机 Rift 同核）；Xray 只在选 XHTTP 时才装，
 # 因为官方 sing-box 不支持 XHTTP 传输（用户自改 Rift 已嫁接 XHTTP，可用）。
 XRAY_PROTOS=(vless_xhttp)
-SING_PROTOS=(vless_vision vmess trojan shadowsocks socks http shadowtls anytls hysteria2 tuic naive masque)
+SING_PROTOS=(vless_vision vmess trojan shadowsocks socks http shadowtls anytls hysteria2 tuic snell naive masque)
 has_any() { local k; for k in "$@"; do proto_exists "$k" && return 0; done; return 1; }
 
 gen_xray_config() {
@@ -630,6 +616,15 @@ gen_singbox_config() {
       users:[{name:"user", uuid:$p.uuid, password:$p.password}],
       congestion_control:"bbr", tls:($tls + {alpn:["h3"]})}')"
   fi
+  if proto_exists snell; then
+    # sing-box 入站只接受 version 5/6、出站只接受 4/6，v4/v5 线协议相同
+    # （v5 只多 QUIC Proxy 模式，sing-box 故意不支持），故服务端写 5、
+    # 节点链接写 4，Rift/mihomo 等 v4 客户端直连
+    p="$(jq -c '.protocols.snell' "$PM_STATE")"
+    add_in "$(jq -n --argjson p "$p" '{
+      type:"snell", tag:"snell-in", listen:"::", listen_port:$p.port,
+      version:5, psk:$p.psk}')"
+  fi
   if proto_exists naive; then
     p="$(jq -c '.protocols.naive' "$PM_STATE")"
     add_in "$(jq -n --argjson p "$p" --argjson tls "$tls_obj" '{
@@ -713,13 +708,6 @@ apply_all() {
     svc sudoku restart || return 1
   else
     svc sudoku stop
-  fi
-  if proto_exists snell; then
-    install_snell || return 1
-    gen_snell_config
-    svc snell restart || return 1
-  else
-    svc snell stop
   fi
   if proto_exists wireguard; then
     gen_wg_config
@@ -848,39 +836,12 @@ add_tuic() {
     '{net:"udp",port:$port,uuid:$uuid,password:$pw}')"
   apply_all && { ok "TUIC 已安装"; show_nodes; }
 }
-install_snell() {
-  # sing-box 1.15 的 snell 只支持 v5，常见客户端（Rift/mihomo）只支持 v4，
-  # 故用官方 snell-server v4 独立运行
-  [[ -x "$SNELL_BIN" ]] && return 0
-  local arch; case "$(uname -m)" in
-    x86_64) arch=amd64 ;; aarch64|arm64) arch=aarch64 ;;
-    *) err "snell-server 不支持架构 $(uname -m)"; return 1 ;;
-  esac
-  info "下载 snell-server v4.1.1 ($arch)..."
-  local tmp; tmp="$(mktemp -d)"
-  curl -fL --max-time 180 -o "$tmp/snell.zip" \
-    "https://dl.nssurge.com/snell/snell-server-v4.1.1-linux-$arch.zip" \
-    || { rm -rf "$tmp"; err "snell-server 下载失败"; return 1; }
-  (cd "$tmp" && unzip -o -q snell.zip) || { rm -rf "$tmp"; err "snell-server 解压失败（需要 unzip）"; return 1; }
-  install -m 755 "$tmp/snell-server" "$SNELL_BIN"; rm -rf "$tmp"
-}
-gen_snell_config() {
-  proto_exists snell || return 0
-  local p; p="$(jq -c '.protocols.snell' "$PM_STATE")"
-  cat >"$PM_HOME/snell.conf" <<EOF
-[snell-server]
-listen = ::0:$(jq -r .port <<<"$p")
-psk = $(jq -r .psk <<<"$p")
-ipv6 = false
-EOF
-  chmod 600 "$PM_HOME/snell.conf"
-}
 add_snell() {
   already snell "Snell" && return 0
   local port; port="$(ask_port tcp "Snell")" || return 1
   proto_set snell "$(jq -n --argjson port "$port" --arg psk "$(rand_pass)" \
     '{net:"tcp",port:$port,version:4,psk:$psk}')"
-  apply_all && { ok "Snell v4 已安装（官方 snell-server）"; show_nodes; }
+  apply_all && { ok "Snell 已安装（sing-box 入站 v5，链接 version=4）"; show_nodes; }
 }
 add_naive() {
   already naive "Naive" && return 0
