@@ -19,7 +19,7 @@ curl -fsSL https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main/proxy-menu.
   原生入站：VLESS（REALITY+Vision）、VMess、Trojan、Shadowsocks、SOCKS、
   HTTP、ShadowTLS、AnyTLS、Hysteria2、TUIC、Naive。
 - **Xray 只在选 VLESS-XHTTP 时才装**（自动取最新稳定版）：官方 sing-box 不支持
-  XHTTP 传输；用户自改的 Rift（sing-box 1.15 + 嫁接 XHTTP）可用，原版 Rift 不可用。
+  XHTTP 传输；Rift（sing-box 1.15 + 嫁接 XHTTP）可用。
 - **SSH**：sing-box 只有 SSH 出站（客户端），服务端用系统 OpenSSH 独立实例，
   不动原有 SSH 登录端口。
 - **Snell**：sing-box 入站 version 5、节点链接 version 4。v4/v5 线协议相同

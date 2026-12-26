@@ -508,7 +508,7 @@ svc() { # svc <xray|singbox|sudoku> <restart|stop>
 
 # ---------- 配置生成（由状态重建，增删协议后整体重生成） ----------
 # sing-box 是主力核心（与手机 Rift 同核）；Xray 只在选 XHTTP 时才装，
-# 因为官方 sing-box 不支持 XHTTP 传输（用户自改 Rift 已嫁接 XHTTP，可用）。
+# 因为官方 sing-box 不支持 XHTTP 传输（Rift 已嫁接 XHTTP，可用）。
 XRAY_PROTOS=(vless_xhttp)
 SING_PROTOS=(vless_vision vmess trojan shadowsocks socks http shadowtls anytls hysteria2 tuic snell naive masque)
 has_any() { local k; for k in "$@"; do proto_exists "$k" && return 0; done; return 1; }
@@ -766,7 +766,7 @@ add_vless() { # add_vless vision|xhttp
   local kind="$1" key="vless_$1" name="VLESS-REALITY-$1"
   already "$key" "$name" && return 0
   if [[ "$kind" == "xhttp" ]]; then
-    warn "XHTTP 官方 sing-box 不支持（你的 Rift 改版已嫁接，可用；原版 Rift/官方 sing-box 客户端不可用）"
+    warn "XHTTP 官方 sing-box 不支持，Rift 已嫁接 XHTTP，可用"
     install_xray || return 1
   else
     install_singbox || return 1
