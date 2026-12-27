@@ -406,6 +406,24 @@ apply_firewall() {
   if [[ "$(state_get '.cert_mode')" == "acme-http" ]]; then
     case ",$tcp_ports," in *,80,*) ;; *) tcp_ports="${tcp_ports:+$tcp_ports,}80" ;; esac
   fi
+  # Hy2 端口跳跃：nft 重定向范围端口到 Hy2 监听端口（与 ufw 并存）
+  local hop; hop="$(state_get '.protocols.hysteria2.hop')"
+  if [[ -n "$hop" && "${PM_NO_SYSTEMD:-0}" != "1" ]]; then
+    local hyport; hyport="$(proto_get hysteria2 port)"
+    nft delete table inet proxy_menu_hop 2>/dev/null || true
+    nft add table inet proxy_menu_hop
+    nft add chain inet proxy_menu_hop prerouting '{ type nat hook prerouting priority -100; }'
+    nft add rule inet proxy_menu_hop prerouting udp dport "${hop/-/:}" redirect to ":$hyport"
+    # 持久化到 firewall.nft 旁文件，开机由 firewall 服务一并加载
+    cat >"$PM_HOME/hop.nft" <<EOF2
+table inet proxy_menu_hop {
+  chain prerouting {
+    type nat hook prerouting priority -100;
+    udp dport ${hop/-/:} redirect to :$hyport
+  }
+}
+EOF2
+  fi
   # ufw / firewalld 在管就交给它们
   if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
     # ufw 多端口写法是 "80,443/tcp"（协议只在末尾），逐个放行最稳，也避开单条 15 端口上限
@@ -904,9 +922,15 @@ add_tls_proto() { # add_tls_proto <键> <名称> <tcp|udp>
   ensure_cert || return 1
   local port; port="$(ask_port "$net" "$name")" || return 1
   if [[ "$key" == "hysteria2" ]]; then
+    local hop=""
+    if [[ "$(ask '开启端口跳跃（抗 UDP QoS，需安全组放行一段 UDP）？[y/N] ')" =~ ^[Yy]$ ]]; then
+      hop="$(ask '跳跃端口范围（如 20000-30000，回车随机一段）：')"
+      [[ "$hop" =~ ^[0-9]+-[0-9]+$ ]] || hop="$((RANDOM%20000+20000))-$((RANDOM%20000+40000))"
+      info "端口跳跃范围 $hop，请在云安全组放行 UDP $hop"
+    fi
     proto_set "$key" "$(jq -n --arg net "$net" --argjson port "$port" \
-      --arg pw "$(rand_pass)" --arg obfs "$(rand_pass)" \
-      '{net:$net,port:$port,password:$pw,obfs_password:$obfs}')"
+      --arg pw "$(rand_pass)" --arg obfs "$(rand_pass)" --arg hop "$hop" \
+      '{net:$net,port:$port,password:$pw,obfs_password:$obfs} + (if $hop=="" then {} else {hop:$hop} end)')"
   else
     proto_set "$key" "$(jq -n --arg net "$net" --argjson port "$port" \
       --arg pw "$(rand_pass)" '{net:$net,port:$port,password:$pw}')"
@@ -1080,7 +1104,7 @@ show_nodes() {
   fi
   if proto_exists hysteria2; then
     local p; p="$(jq -c .protocols.hysteria2 "$PM_STATE")"
-    links+=("hysteria2://$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&insecure=${ins}&alpn=h3&obfs=salamander&obfs-password=$(jq -r .obfs_password <<<"$p")#PM-Hysteria2")
+    links+=("hysteria2://$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&insecure=${ins}&alpn=h3&obfs=salamander&obfs-password=$(jq -r .obfs_password <<<"$p")$( [[ -n "$(jq -r '.hop // empty' <<<"$p")" ]] && printf '&mport=%s' "$(jq -r .hop <<<"$p")" )#PM-Hysteria2")
   fi
   if proto_exists anytls; then
     local p; p="$(jq -c .protocols.anytls "$PM_STATE")"
@@ -1662,6 +1686,19 @@ show_header() { # 菜单顶部精简状态（3-4 行），详细看菜单 27
 pause_menu() { # 查看类操作后停住，方便复制
   [[ -t 0 ]] && read -r -p "按回车返回菜单..." _ || true
 }
+system_tuning() { # 可选：BBR + fail2ban，选择权在用户
+  echo "当前拥塞控制：$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null)"
+  if [[ "$(ask '开启 BBR？[y/N] ')" =~ ^[Yy]$ ]]; then
+    printf 'net.core.default_qdisc=fq\nnet.ipv4.tcp_congestion_control=bbr\n' > /etc/sysctl.d/99-proxy-menu-bbr.conf
+    sysctl --system >/dev/null 2>&1
+    ok "BBR 已开启：$(sysctl -n net.ipv4.tcp_congestion_control)"
+  fi
+  if [[ "$(ask '安装 fail2ban 保护 SSH？[y/N] ')" =~ ^[Yy]$ ]]; then
+    apt-get update -qq && apt-get install -y -qq fail2ban >/dev/null 2>&1 \
+      && systemctl enable --now fail2ban >/dev/null 2>&1 \
+      && ok "fail2ban 已启用" || err "fail2ban 安装失败"
+  fi
+}
 menu() {
   while true; do
     echo
@@ -1700,6 +1737,7 @@ menu() {
  25) 卸载
  26) 订阅地址
  27) 状态检查
+ 28) 系统优化（BBR/fail2ban）
 
   0) 退出
 MENU
@@ -1722,6 +1760,7 @@ MENU
  22) 换伪装目标域名         23) 更新核心（最新版，可回滚）
  24) 备份配置               25) 卸载
  26) 订阅地址（生成/刷新）  27) 状态检查
+ 28) 系统优化（BBR/fail2ban）
 
   0) 退出
 MENU
@@ -1739,6 +1778,7 @@ MENU
       20) remove_proto ;; 21) change_port ;; 22) change_target ;;
       23) update_cores ;; 24) backup_all ;; 25) uninstall_all ;;
       26) setup_subscription; pause_menu ;; 27) show_status; pause_menu ;;
+      28) system_tuning; pause_menu ;;
       0) exit 0 ;;
       *) warn "选择无效" ;;
     esac
