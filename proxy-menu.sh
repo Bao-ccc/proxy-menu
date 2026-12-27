@@ -1855,7 +1855,9 @@ relay_setup() { # 端口转发中转：多台落地，换端口区分
       [[ "$proto" == "udp" || "$proto" == "both" ]] && echo "    udp dport $lp dnat ip to $rip:$rp"
     done < "$file"
     echo "  }"
-    echo "  chain postrouting { type nat hook postrouting priority srcnat; policy accept; masquerade }"
+    echo "  chain postrouting { type nat hook postrouting priority srcnat; policy accept;"
+    echo "    masquerade"
+    echo "  }"
     echo "}"
   } > "$PM_HOME/relay.nft"
   sysctl -w net.ipv4.ip_forward=1 >/dev/null
