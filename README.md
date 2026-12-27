@@ -50,6 +50,8 @@ curl -fsSL https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main/proxy-menu.
 - **内存建议**：只装少数协议 512MB 够用；17 个全装建议 1GB 起
   （实测全装常驻约 200MB，含系统约 470MB）。256MB 机器只建议装
   1-2 个轻量协议（Shadowsocks/Snell/SOCKS），全装会 OOM，不是脚本问题。
+  单协议常驻：sing-box 系约 40-60MB，Xray 约 40MB，Sudoku 约 20MB，
+  SSH/WireGuard 几乎不占。
 
 ## 用法
 
