@@ -1821,6 +1821,8 @@ EOF
     sysctl --system >/dev/null 2>&1
     ok "BBR 已开启：$(sysctl -n net.ipv4.tcp_congestion_control)，缓冲 $((buf/1048576))MB 档"
   fi
+}
+fail2ban_setup() {
   if [[ "$(ask '安装 fail2ban 保护 SSH？[y/N] ')" =~ ^[Yy]$ ]]; then
     apt-get update -qq && apt-get install -y -qq fail2ban >/dev/null 2>&1 \
       && systemctl enable --now fail2ban >/dev/null 2>&1 \
@@ -1852,7 +1854,7 @@ ${c_yel}-- 管理 --${c_off}
  22) 换伪装目标    23) 更新核心
  24) 备份配置      25) 卸载
  26) 订阅地址      27) 状态检查
- 28) 系统优化
+ 28) BBR 调优      29) fail2ban
 
   0) 退出
 MENU
@@ -1875,7 +1877,7 @@ ${c_yel}-- 管理 --${c_off}
  22) 换伪装目标域名         23) 更新核心（最新版，可回滚）
  24) 备份配置               25) 卸载
  26) 订阅地址（生成/刷新）  27) 状态检查
- 28) 系统优化（BBR/fail2ban）
+ 28) BBR 调优               29) fail2ban（SSH 防护）
 
   0) 退出
 MENU
@@ -1894,7 +1896,7 @@ MENU
       20) remove_proto ;; 21) change_port ;; 22) change_target ;;
       23) update_cores ;; 24) backup_all ;; 25) uninstall_all ;;
       26) setup_subscription; pause_menu ;; 27) show_status; pause_menu ;;
-      28) system_tuning; pause_menu ;;
+      28) system_tuning; pause_menu ;; 29) fail2ban_setup; pause_menu ;;
       0) exit 0 ;;
       *) warn "选择无效" ;;
     esac
