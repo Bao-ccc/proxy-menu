@@ -1813,6 +1813,9 @@ net.ipv4.tcp_rmem=4096 87380 $buf
 net.ipv4.tcp_wmem=4096 65536 $buf
 net.ipv4.tcp_fastopen=3
 net.ipv4.tcp_mtu_probing=1
+net.ipv4.tcp_notsent_lowat=16384
+net.ipv4.tcp_slow_start_after_idle=0
+net.core.somaxconn=4096
 EOF
     sysctl --system >/dev/null 2>&1
     ok "BBR 已开启：$(sysctl -n net.ipv4.tcp_congestion_control)，缓冲 $((buf/1048576))MB 档"
