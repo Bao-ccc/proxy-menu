@@ -1829,6 +1829,54 @@ fail2ban_setup() {
       && ok "fail2ban 已启用" || err "fail2ban 安装失败"
   fi
 }
+relay_setup() { # 端口转发中转：多台落地，换端口区分
+  local file="$PM_HOME/relay.txt"
+  touch "$file"
+  echo "当前中转："; cat "$file" 2>/dev/null; echo
+  local act; act="$(ask '1) 添加 2) 删除 3) 清空 [1] ')"; act="${act:-1}"
+  if [[ "$act" == "3" ]]; then : > "$file"
+  elif [[ "$act" == "2" ]]; then
+    local lp; lp="$(ask '删哪个本地端口？ ')"
+    grep -v "^$lp " "$file" > "$file.tmp" || true; mv "$file.tmp" "$file"
+  else
+    local lp rip rp proto
+    lp="$(ask '本地端口（回车随机）： ')"; [[ -z "$lp" ]] && lp=$((RANDOM%55535+10000))
+    rip="$(ask '落地 IP： ')"; rp="$(ask '落地端口： ')"
+    proto="$(ask '协议 tcp/udp/both [both] ')"; proto="${proto:-both}"
+    echo "$lp $rip $rp $proto" >> "$file"
+  fi
+  # 生成 nft 转发规则并持久化
+  {
+    echo "table inet proxy_menu_relay {"
+    echo "  chain prerouting { type nat hook prerouting priority dstnat; policy accept;"
+    while read -r lp rip rp proto; do
+      [[ -z "$lp" ]] && continue
+      [[ "$proto" == "tcp" || "$proto" == "both" ]] && echo "    tcp dport $lp dnat ip to $rip:$rp"
+      [[ "$proto" == "udp" || "$proto" == "both" ]] && echo "    udp dport $lp dnat ip to $rip:$rp"
+    done < "$file"
+    echo "  }"
+    echo "  chain postrouting { type nat hook postrouting priority srcnat; policy accept; masquerade }"
+    echo "}"
+  } > "$PM_HOME/relay.nft"
+  sysctl -w net.ipv4.ip_forward=1 >/dev/null
+  echo "net.ipv4.ip_forward=1" > /etc/sysctl.d/99-proxy-menu-forward.conf
+  nft delete table inet proxy_menu_relay 2>/dev/null || true
+  nft -f "$PM_HOME/relay.nft" && ok "中转已生效"
+  cat > "$PM_SYSTEMD_DIR/proxy-menu-relay.service" <<EOF2
+[Unit]
+Description=proxy-menu relay
+After=network.target
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/nft -f $PM_HOME/relay.nft
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+EOF2
+  systemctl daemon-reload; systemctl enable proxy-menu-relay >/dev/null 2>&1 || true
+  echo "提醒：云安全组放行本地端口；客户端链接改 IP 为本机、端口为本地端口即可"
+}
+
 menu() {
   while true; do
     echo
@@ -1855,6 +1903,7 @@ ${c_yel}-- 管理 --${c_off}
  24) 备份配置      25) 卸载
  26) 订阅地址      27) 状态检查
  28) BBR 调优      29) fail2ban
+ 30) 中转转发
 
   0) 退出
 MENU
@@ -1878,6 +1927,7 @@ ${c_yel}-- 管理 --${c_off}
  24) 备份配置               25) 卸载
  26) 订阅地址（生成/刷新）  27) 状态检查
  28) BBR 调优               29) fail2ban（SSH 防护）
+ 30) 中转转发（多落地）
 
   0) 退出
 MENU
@@ -1896,7 +1946,7 @@ MENU
       20) remove_proto ;; 21) change_port ;; 22) change_target ;;
       23) update_cores ;; 24) backup_all ;; 25) uninstall_all ;;
       26) setup_subscription; pause_menu ;; 27) show_status; pause_menu ;;
-      28) system_tuning; pause_menu ;; 29) fail2ban_setup; pause_menu ;;
+      28) system_tuning; pause_menu ;; 29) fail2ban_setup; pause_menu ;; 30) relay_setup; pause_menu ;;
       0) exit 0 ;;
       *) warn "选择无效" ;;
     esac
