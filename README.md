@@ -11,6 +11,10 @@ Debian 12/13 VPS 上 root 执行，进菜单勾哪个装哪个：
 curl -fsSL https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main/proxy-menu.sh -o proxy-menu.sh && bash proxy-menu.sh
 ```
 
+没有 curl 时先装：`apt-get update && apt-get install -y curl`；
+或用 wget：`wget -qO proxy-menu.sh https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main/proxy-menu.sh && bash proxy-menu.sh`。
+脚本运行后其余依赖（jq、openssl 等）自动安装。
+
 ## 实测版本组合
 
 脚本默认自动取各核心最新版（含 beta）。以下组合已在真实 VPS 上
