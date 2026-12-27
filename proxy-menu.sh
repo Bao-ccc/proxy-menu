@@ -1843,13 +1843,14 @@ relay_setup() { # 端口转发中转：多台落地，换端口区分
     lp="$(ask '本地端口（回车随机）： ')"; [[ -z "$lp" ]] && lp=$((RANDOM%55535+10000))
     rip="$(ask '落地 IP： ')"; rp="$(ask '落地端口： ')"
     proto="$(ask '协议 tcp/udp/both [both] ')"; proto="${proto:-both}"
-    echo "$lp $rip $rp $proto" >> "$file"
+    local rname; rname="$(ask '中转名称（备注，可空）： ')"
+    echo "$lp $rip $rp $proto ${rname:-未命名}" >> "$file"
   fi
   # 生成 nft 转发规则并持久化
   {
     echo "table inet proxy_menu_relay {"
     echo "  chain prerouting { type nat hook prerouting priority dstnat; policy accept;"
-    while read -r lp rip rp proto; do
+    while read -r lp rip rp proto rname; do
       [[ -z "$lp" ]] && continue
       [[ "$proto" == "tcp" || "$proto" == "both" ]] && echo "    tcp dport $lp dnat ip to $rip:$rp"
       [[ "$proto" == "udp" || "$proto" == "both" ]] && echo "    udp dport $lp dnat ip to $rip:$rp"
