@@ -40,7 +40,7 @@ info()  { printf '%s[*]%s %s\n' "$c_cyn" "$c_off" "$*"; }
 ok()    { printf '%s[✓]%s %s\n' "$c_grn" "$c_off" "$*"; }
 warn()  { printf '%s[!]%s %s\n' "$c_yel" "$c_off" "$*" >&2; }
 err()   { printf '%s[x]%s %s\n' "$c_red" "$c_off" "$*" >&2; }
-ask()   { local p="$1" v; read -r -p "$p" v; printf '%s' "$v"; }
+ask()   { local p="$1" v; read -r -p "$p" v || exit 0; printf '%s' "$v"; }
 ask_secret() { local p="$1" v; read -r -s -p "$p" v; echo >&2; printf '%s' "$v"; }
 
 # ---------- 状态 ----------
@@ -107,7 +107,7 @@ install_deps() {
   [[ ${#need[@]} -eq 0 ]] && return 0
   info "安装依赖：${need[*]}"
   apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-    curl jq openssl unzip tar iproute2 nftables wireguard-tools socat qrencode ca-certificates python3
+    curl jq openssl unzip tar iproute2 nftables wireguard-tools socat qrencode ca-certificates python3 openssh-server
 }
 
 # ---------- 工具 ----------
@@ -238,8 +238,13 @@ install_acme() {
   [[ -x "$PM_ACME_HOME/acme.sh" ]] && return 0
   info "安装 acme.sh（证书自动申请/续期）"
   local tmp; tmp="$(mktemp -d)"
-  curl -fsSL https://github.com/acmesh-official/acme.sh/archive/refs/tags/3.1.8.tar.gz \
-    | tar -xz -C "$tmp" --strip-components=1 || { err "acme.sh 下载失败"; return 1; }
+  curl -fsSL --proto '=https' --tlsv1.2 -o "$tmp/acme.tgz" \
+    https://github.com/acmesh-official/acme.sh/archive/refs/tags/3.1.8.tar.gz \
+    || { err "acme.sh 下载失败"; return 1; }
+  echo "86aaff8ad8b4fd1c93a3fd376d2f7a90640d904fd84ccb28fdb60bdd72a1a3a7  $tmp/acme.tgz" \
+    | sha256sum -c - >/dev/null 2>&1 || { err "acme.sh 校验失败，拒绝安装"; return 1; }
+  tar -xzf "$tmp/acme.tgz" -C "$tmp" --strip-components=1 --no-same-owner --no-same-permissions \
+    || { err "acme.sh 解包失败"; return 1; }
   (cd "$tmp" && ./acme.sh --install --home "$PM_ACME_HOME" \
      --config-home "$PM_ACME_HOME/config" --cert-home "$PM_ACME_HOME/certs" \
      --no-cron --no-profile >/dev/null) || { err "acme.sh 安装失败"; return 1; }
@@ -657,7 +662,8 @@ gen_xray_config() {
   jq -n --argjson inbounds "$inbounds" '{
     log:{loglevel:"warning"},
     inbounds:$inbounds,
-    outbounds:[{tag:"direct", protocol:"freedom"}, {tag:"block", protocol:"blackhole"}]
+    outbounds:[{tag:"direct", protocol:"freedom"}, {tag:"block", protocol:"blackhole"}],
+    routing:{rules:[{type:"field", ip:["geoip:private"], outboundTag:"block"}]}
   }' >"$PM_HOME/xray.json"
   chmod 600 "$PM_HOME/xray.json"
 }
@@ -778,7 +784,8 @@ gen_singbox_config() {
     log:{level:"warn"},
     inbounds:$inbounds,
     endpoints:$endpoints,
-    outbounds:[{type:"direct", tag:"direct"}]
+    outbounds:[{type:"direct", tag:"direct"}, {type:"block", tag:"block"}],
+    route:{rules:[{ip_is_private:true, outbound:"block"}], final:"direct"}
   }' >"$PM_HOME/singbox.json"
   chmod 600 "$PM_HOME/singbox.json"
 }
@@ -866,6 +873,10 @@ PubkeyAuthentication yes
 PermitRootLogin no
 AllowUsers pmssh
 AllowTcpForwarding yes
+MaxAuthTries 3
+LoginGraceTime 30
+PermitTunnel no
+AllowAgentForwarding no
 GatewayPorts no
 X11Forwarding no
 PidFile $PM_HOME/sshd.pid
@@ -957,6 +968,7 @@ add_tls_proto() { # add_tls_proto <键> <名称> <tcp|udp>
           [[ "$bad" == "0" ]] && break
           tries=$((tries+1))
         done
+        [[ "$bad" == "1" ]] && { err "随机跳跃段多次与已装端口重叠，请手动填范围"; return 1; }
         hop="$hs-$he"
       fi
       info "端口跳跃范围 $hop，请在云安全组放行 UDP $hop"
@@ -1464,11 +1476,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         data = open(path, "rb").read()
         self.send_response(200)
         self.send_header("Content-Type", "text/plain")
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers(); self.wfile.write(data)
     def log_message(self, *a): pass
 handler = Handler
-httpd = http.server.HTTPServer(("0.0.0.0", port), handler)
+httpd = http.server.ThreadingHTTPServer(("0.0.0.0", port), handler)
 if os.path.exists(cert) and os.path.exists(key):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(cert, key)
@@ -1497,6 +1510,7 @@ EOF
   else
     scheme="http"; host="$(state_get '.public_ipv4')"
   fi
+  [[ "$scheme" == "http" ]] && warn "无域名证书，订阅走明文 HTTP，全部节点密钥明文过网！建议绑域名走 HTTPS"
   ok "订阅地址（请勿外传，含全部节点密钥）："
   echo "$scheme://$host:$port/$token.txt"
   info "改动协议后重新运行菜单 26 或 bash proxy-menu.sh sub 刷新订阅内容，地址不变"
@@ -1619,7 +1633,8 @@ update_cores() {
 }
 backup_all() {
   local f="/root/proxy-menu-backup-$(date +%Y%m%d-%H%M%S).tar.gz"
-  tar -czf "$f" -C / "${PM_HOME#/}" 2>/dev/null && chmod 600 "$f"
+  tar -czf "$f" -C / "${PM_HOME#/}" 2>/dev/null && chmod 600 "$f" \
+    || { err "备份失败"; return 1; }
   ok "备份完成：$f（含密钥和证书，请存到安全处，不要放共享/云盘明文）"
 }
 uninstall_all() {
@@ -1641,7 +1656,11 @@ uninstall_all() {
   rm -f "$XRAY_BIN" "$SINGBOX_BIN" "$SUDOKU_BIN" "$PM_WG_CONF"
   systemctl daemon-reload 2>/dev/null || true
   if [[ "$(ask '连同配置/证书/密钥一起删除？[y/N] ')" =~ ^[Yy]$ ]]; then
-    rm -rf "$PM_HOME"; ok "已全部卸载"
+    if [[ "$PM_HOME" == /etc/proxy-menu || "$PM_HOME" == /root/proxy-menu* ]]; then
+      rm -rf "$PM_HOME"; ok "已全部卸载"
+    else
+      err "PM_HOME=$PM_HOME 不是预期路径，拒绝递归删除，请手动处理"
+    fi
   else
     ok "已卸载，配置保留在 $PM_HOME（重装脚本可恢复）"
   fi
@@ -1649,6 +1668,11 @@ uninstall_all() {
 
 # ---------- 自测（本地验证配置生成，不碰系统服务） ----------
 selftest() {
+  # 强制隔离：绝不碰生产 /etc/proxy-menu
+  PM_HOME="$(mktemp -d)"; PM_BIN_DIR="$PM_HOME/bin"; PM_SYSTEMD_DIR="$PM_HOME/systemd"
+  PM_STATE="$PM_HOME/state.json"; PM_CERT_DIR="$PM_HOME/cert"; PM_ACME_HOME="$PM_HOME/acme"
+  XRAY_BIN="$PM_BIN_DIR/xray"; SINGBOX_BIN="$PM_BIN_DIR/sing-box"; SUDOKU_BIN="$PM_BIN_DIR/sudoku"
+  mkdir -p "$PM_SYSTEMD_DIR"
   PM_NO_SYSTEMD=1; export PM_NO_SYSTEMD
   PM_WG_CONF="$PM_HOME/pm-wg0.conf"
   state_init
