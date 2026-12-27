@@ -1801,7 +1801,8 @@ system_tuning() { # 可选：BBR 分档调优 + fail2ban，选择权在用户
       return
     fi
   elif [[ "$(ask '开启 BBR+fq 按内存分档调优？[y/N] ')" =~ ^[Yy]$ ]]; then
-    if (( mem < 768 )); then buf=8388608
+    if (( mem < 384 )); then buf=4194304
+    elif (( mem < 768 )); then buf=8388608
     elif (( mem < 1536 )); then buf=16777216
     else buf=33554432; fi
     cat > /etc/sysctl.d/99-proxy-menu-bbr.conf <<EOF
