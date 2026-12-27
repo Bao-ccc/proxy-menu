@@ -393,6 +393,10 @@ apply_firewall() {
   tcp_ports="$(jq -r '[.protocols[] | select(.net=="tcp" or .net=="both") | .port] | unique | join(",")' "$PM_STATE")"
   udp_ports="$(jq -r '[.protocols[] | select(.net=="udp" or .net=="both") | .port] | unique | join(",")' "$PM_STATE")"
   # acme 80 端口验证续期时也要能进 80，否则证书 60 天后悄悄续不上
+  local sub_port; sub_port="$(state_get '.sub_port')"
+  if [[ -n "$sub_port" ]]; then
+    case ",$tcp_ports," in *",$sub_port,"*) ;; *) tcp_ports="${tcp_ports:+$tcp_ports,}$sub_port" ;; esac
+  fi
   if [[ "$(state_get '.cert_mode')" == "acme-http" ]]; then
     case ",$tcp_ports," in *,80,*) ;; *) tcp_ports="${tcp_ports:+$tcp_ports,}80" ;; esac
   fi
@@ -1278,6 +1282,69 @@ EOF
   proto_exists vless_xhttp && warn "VLESS-XHTTP 的 mihomo 片段请用分享链接导入（各版本 xhttp 字段不一）"
 }
 
+
+# ---------- 订阅 ----------
+gen_subscription() { # 把节点链接打包成 base64 订阅文件（Rift 订阅更新用）
+  local token port
+  token="$(state_get '.sub_token')"
+  [[ -n "$token" ]] || { token="$(openssl rand -hex 16)"; state_set_str '.sub_token' "$token"; }
+  port="$(state_get '.sub_port')"
+  if [[ -z "$port" ]]; then
+    port=$((RANDOM % 40000 + 20000))
+    state_set '.sub_port' "$port"
+  fi
+  mkdir -p "$PM_HOME/sub"
+  # 从 show_nodes 输出提取链接行（去掉 Sudoku 前缀说明与 SSH 备注）
+  show_nodes 2>/dev/null | grep -oE '(vless|vmess|trojan|ss|socks|http|tuic|snell|naive\+https|hysteria2|anytls|masque|sudoku)://[^ ]+' \
+    | sed 's/（.*$//' > "$PM_HOME/sub/links.txt"
+  base64 -w0 "$PM_HOME/sub/links.txt" > "$PM_HOME/sub/$token.txt"
+  chmod 600 "$PM_HOME/sub/$token.txt" "$PM_HOME/sub/links.txt"
+}
+setup_subscription() {
+  gen_subscription
+  local token port domain scheme host
+  token="$(state_get '.sub_token')"; port="$(state_get '.sub_port')"
+  domain="$(state_get '.domain')"
+  cat >"$PM_HOME/sub_server.py" <<'PYEOF'
+import http.server, ssl, os, sys
+port = int(sys.argv[1]); directory = sys.argv[2]
+cert = os.path.join(os.path.dirname(directory), "cert", "fullchain.pem")
+key = os.path.join(os.path.dirname(directory), "cert", "privkey.pem")
+handler = lambda *a, **k: http.server.SimpleHTTPRequestHandler(*a, directory=directory, **k)
+httpd = http.server.HTTPServer(("0.0.0.0", port), handler)
+if os.path.exists(cert) and os.path.exists(key):
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(cert, key)
+    httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+httpd.serve_forever()
+PYEOF
+  cat >"$PM_SYSTEMD_DIR/proxy-menu-sub.service" <<EOF
+[Unit]
+Description=proxy-menu subscription
+After=network.target
+[Service]
+ExecStart=/usr/bin/python3 $PM_HOME/sub_server.py $port $PM_HOME/sub
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload 2>/dev/null || true
+  svc sub restart || return 1
+  apply_firewall
+  if [[ -n "$domain" && -f "$PM_HOME/cert/fullchain.pem" ]]; then
+    scheme="https"; host="$domain"
+  else
+    scheme="http"; host="$(state_get '.public_ipv4')"
+  fi
+  ok "订阅地址（请勿外传，含全部节点密钥）："
+  echo "$scheme://$host:$port/$token.txt"
+  info "改动协议后重新运行菜单 26 或 bash proxy-menu.sh sub 刷新订阅内容，地址不变"
+}
+
 # ---------- 管理 ----------
 declare -A PROTO_NAMES=(
   [vless_vision]="VLESS-REALITY-Vision" [vless_xhttp]="VLESS-REALITY-XHTTP"
@@ -1373,7 +1440,7 @@ backup_all() {
 }
 uninstall_all() {
   [[ "$(ask '确认卸载 proxy-menu（服务、核心、防火墙规则）？[y/N] ')" =~ ^[Yy]$ ]] || return 0
-  svc xray stop; svc singbox stop; svc sudoku stop; svc decoy stop
+  svc xray stop; svc singbox stop; svc sudoku stop; svc decoy stop; svc sub stop
   systemctl disable --now wg-quick@pm-wg0 proxy-menu-sshd proxy-menu-cert.timer \
     proxy-menu-firewall >/dev/null 2>&1 || true
   nft delete table inet proxy_menu 2>/dev/null || true
@@ -1453,6 +1520,7 @@ menu() {
  20) 删除协议               21) 改端口
  22) 换伪装目标域名         23) 更新核心（最新版，可回滚）
  24) 备份配置               25) 卸载
+ 26) 订阅地址（生成/刷新）
   0) 退出
 MENU
     case "$(ask '选择：')" in
@@ -1467,6 +1535,7 @@ MENU
       18) show_nodes ;; 19) show_mihomo ;;
       20) remove_proto ;; 21) change_port ;; 22) change_target ;;
       23) update_cores ;; 24) backup_all ;; 25) uninstall_all ;;
+      26) setup_subscription ;;
       0) exit 0 ;;
       *) warn "选择无效" ;;
     esac
@@ -1490,10 +1559,11 @@ main() {
     status) state_init; show_status ;;
     update) init_env; update_cores ;;
     backup) state_init; backup_all ;;
+    sub) init_env; setup_subscription ;;
     uninstall) init_env; uninstall_all ;;
     selftest) selftest ;;
     version) resolve_versions; echo "proxy-menu v$SCRIPT_VERSION (Xray v$XRAY_VERSION / sing-box v$SINGBOX_VERSION)" ;;
-    *) echo "用法：$0 [menu|nodes|mihomo|status|apply|update|backup|uninstall|selftest|version]" ;;
+    *) echo "用法：$0 [menu|nodes|mihomo|status|apply|update|backup|sub|uninstall|selftest|version]" ;;
   esac
 }
 main "$@"
