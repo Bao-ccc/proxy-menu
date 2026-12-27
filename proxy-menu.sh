@@ -414,9 +414,36 @@ apply_firewall() {
     nft add table inet proxy_menu_hop
     nft add chain inet proxy_menu_hop prerouting '{ type nat hook prerouting priority -100; }'
     nft add rule inet proxy_menu_hop prerouting udp dport "${hop/-/:}" redirect to ":$hyport"
-    # 持久化：hop 表并入 firewall.nft（见下方 nft 分支），开机由 firewall 服务加载
+    # 持久化：独立 hop.nft + 服务加载，不依赖 ufw/nft 分支
+    cat >"$PM_HOME/hop.nft" <<EOF2
+table inet proxy_menu_hop {
+  chain prerouting {
+    type nat hook prerouting priority -100;
+    udp dport ${hop/-/:} redirect to :$hyport
+  }
+}
+EOF2
+    cat >"$PM_SYSTEMD_DIR/proxy-menu-hop.service" <<EOF2
+[Unit]
+Description=proxy-menu Hy2 port hopping
+Before=network-pre.target
+Wants=network-pre.target
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/nft -f $PM_HOME/hop.nft
+ExecStop=-/usr/sbin/nft delete table inet proxy_menu_hop
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+EOF2
+    systemctl daemon-reload 2>/dev/null || true
+    systemctl enable proxy-menu-hop >/dev/null 2>&1 || true
   fi
-  [[ -z "$hop" && "${PM_NO_SYSTEMD:-0}" != "1" ]] && nft delete table inet proxy_menu_hop 2>/dev/null || true
+  if [[ -z "$hop" && "${PM_NO_SYSTEMD:-0}" != "1" ]]; then
+    nft delete table inet proxy_menu_hop 2>/dev/null || true
+    systemctl disable proxy-menu-hop >/dev/null 2>&1 || true
+    rm -f "$PM_HOME/hop.nft"
+  fi
   # ufw / firewalld 在管就交给它们
   if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
     # ufw 多端口写法是 "80,443/tcp"（协议只在末尾），逐个放行最稳，也避开单条 15 端口上限
@@ -930,7 +957,16 @@ add_tls_proto() { # add_tls_proto <键> <名称> <tcp|udp>
         done
         [[ "$overlap" == "1" ]] && { err "跳跃范围与已装协议端口重叠，换一段"; return 1; }
       else
-        hop="$((RANDOM%15000+20000))-$((RANDOM%15000+45000))"
+        local tries=0 hs he up bad
+        while (( tries < 20 )); do
+          hs=$((RANDOM%15000+20000)); he=$((hs + RANDOM%5000 + 5000)); bad=0
+          for up in $(jq -r '.protocols[].port' "$PM_STATE"); do
+            (( up >= hs && up <= he )) && bad=1
+          done
+          [[ "$bad" == "0" ]] && break
+          tries=$((tries+1))
+        done
+        hop="$hs-$he"
       fi
       info "端口跳跃范围 $hop，请在云安全组放行 UDP $hop"
     fi
