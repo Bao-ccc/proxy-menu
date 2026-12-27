@@ -1230,7 +1230,7 @@ show_nodes() {
     links+=("masque://$(jq -r .username <<<"$p"):$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&allowInsecure=${ins}#PM-MASQUE")
   fi
 
-  local l; for l in "${links[@]:-}"; do [[ -n "$l" ]] && echo "$l"; done
+  local l; for l in "${links[@]:-}"; do [[ -n "$l" ]] && { echo; echo "$l"; }; done; echo
   [[ -n "$v6" ]] && info "IPv6 可用（$v6）：把链接里的 IPv4 换成 [$v6] 即为 IPv6 节点，TLS 协议用域名则自动双栈"
   if proto_exists wireguard; then
     local p; p="$(jq -c .protocols.wireguard "$PM_STATE")"
@@ -1255,7 +1255,7 @@ EOF
     local sp; sp="$(jq -c .protocols.sudoku "$PM_STATE")"
     local payload
     echo "Sudoku v2（无伪装）: sudoku://$(jq -r .user_private <<<"$sp")@$host:$(jq -r .port <<<"$sp")?server_key=$(jq -r .server_public <<<"$sp")&httpmask_disable=true&padding_rate=0.1#PM-Sudoku"
-    echo "Sudoku v2（HTTP 伪装）: sudoku://$(jq -r .user_private <<<"$sp")@$host:$(jq -r .port <<<"$sp")?server_key=$(jq -r .server_public <<<"$sp")&httpmask_disable=false&padding_rate=0.1#PM-Sudoku-HTTP"
+    echo; echo "Sudoku v2（HTTP 伪装）: sudoku://$(jq -r .user_private <<<"$sp")@$host:$(jq -r .port <<<"$sp")?server_key=$(jq -r .server_public <<<"$sp")&httpmask_disable=false&padding_rate=0.1#PM-Sudoku-HTTP"
     echo "  服务器 $host  端口 $(jq -r .port <<<"$sp")  表格类型 prefer_ascii  填充率 0.1  UDP on"
   fi
 
