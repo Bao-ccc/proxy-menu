@@ -463,8 +463,11 @@ EOF2
     for p in ${udp_ports//,/ }; do ufw allow "$p/udp" >/dev/null 2>&1 || fw_fail=1; done
     # 回收旧规则：上次记录、本次不再需要的端口删除
     if [[ -f "$PM_HOME/fw_opened.txt" ]]; then
+      local cur=" "
+      for p in ${tcp_ports//,/ }; do cur+="$p/tcp "; done
+      for p in ${udp_ports//,/ }; do cur+="$p/udp "; done
       while read -r old; do
-        case " $tcp_ports $udp_ports " in *" ${old%/*} "*) ;; *) ufw delete allow "$old" >/dev/null 2>&1 || true ;; esac
+        case "$cur" in *" $old "*) ;; *) ufw delete allow "$old" >/dev/null 2>&1 || true ;; esac
       done < "$PM_HOME/fw_opened.txt"
     fi
     { for p in ${tcp_ports//,/ }; do echo "$p/tcp"; done
@@ -677,7 +680,7 @@ gen_xray_config() {
     log:{loglevel:"warning"},
     inbounds:$inbounds,
     outbounds:[{tag:"direct", protocol:"freedom"}, {tag:"block", protocol:"blackhole"}],
-    routing:{rules:[{type:"field", ip:["geoip:private"], outboundTag:"block"}]}
+    routing:{rules:[{type:"field", ip:["10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","127.0.0.0/8","169.254.0.0/16","100.64.0.0/10","::1/128","fc00::/7","fe80::/10"], outboundTag:"block"}]}
   }' >"$PM_HOME/xray.json"
   chmod 600 "$PM_HOME/xray.json"
 }
@@ -1843,7 +1846,8 @@ MENU
   0) 退出
 MENU
     fi
-    case "$(ask '选择：')" in
+    local choice; read -r -p '选择：' choice || exit 0
+    case "$choice" in
       1) add_vless vision ;; 2) add_vless xhttp ;;
       3) add_vmess ;; 4) add_tls_proto trojan Trojan tcp ;;
       5) add_shadowsocks ;; 6) add_auth_proto socks ;;
