@@ -1277,6 +1277,18 @@ EOF
   fi
 }
 
+show_nodes_pick() {
+  local keys=($(jq -r '.protocols|keys[]' "$PM_STATE")) i=1 k
+  [[ ${#keys[@]} -eq 0 ]] && { warn "还没装任何协议"; return; }
+  echo "选择要查看的协议（回车=全部）："
+  for k in "${keys[@]}"; do echo "  $i) $k"; i=$((i+1)); done
+  local c; c="$(ask '序号：')"
+  if [[ "$c" =~ ^[0-9]+$ ]] && (( c>=1 && c<=${#keys[@]} )); then
+    local keep="${keys[$((c-1))]}" tmp; tmp="$(mktemp)"
+    jq --arg k "$keep" '.protocols |= with_entries(select(.key==$k))' "$PM_STATE" > "$tmp"
+    local saved="$PM_STATE"; PM_STATE="$tmp"; show_nodes; PM_STATE="$saved"; rm -f "$tmp"
+  else show_nodes; fi
+}
 show_mihomo() {
   local host v4 ins; host="$(node_host)"; v4="$(state_get '.public_ipv4')"
   ins="$(insecure_flag)"; local skip=false; [[ "$ins" == "1" ]] && skip=true
@@ -1865,7 +1877,7 @@ MENU
       11) add_tls_proto hysteria2 Hysteria2 udp ;; 12) add_tuic ;;
       13) add_snell ;; 14) add_masque ;;
       15) add_naive ;; 16) add_sudoku ;; 17) add_wireguard ;;
-      18) show_nodes; pause_menu ;; 19) show_mihomo; pause_menu ;;
+      18) show_nodes_pick; pause_menu ;; 19) show_mihomo; pause_menu ;;
       20) remove_proto ;; 21) change_port ;; 22) change_target ;;
       23) update_cores ;; 24) backup_all ;; 25) uninstall_all ;;
       26) setup_subscription; pause_menu ;; 27) show_status; pause_menu ;;
