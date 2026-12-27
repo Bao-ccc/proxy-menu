@@ -1810,36 +1810,23 @@ menu() {
     if [[ "$cols" -lt 90 ]]; then
       cat <<'MENU'
 -- 添加协议 --
-  1) VLESS-REALITY-Vision
-  2) VLESS-REALITY-XHTTP
-  3) VMess-WS-TLS
-  4) Trojan
-  5) Shadowsocks
-  6) SOCKS
-  7) HTTP
-  8) SSH
-  9) ShadowTLS
- 10) AnyTLS
- 11) Hysteria2
- 12) TUIC
- 13) Snell
- 14) MASQUE
- 15) Naive
- 16) Sudoku v2
+  1) VLESS-Vision   2) VLESS-XHTTP
+  3) VMess          4) Trojan
+  5) Shadowsocks    6) SOCKS
+  7) HTTP           8) SSH
+  9) ShadowTLS     10) AnyTLS
+ 11) Hysteria2     12) TUIC
+ 13) Snell         14) MASQUE
+ 15) Naive         16) Sudoku v2
  17) WireGuard
 
 -- 管理 --
- 18) 查看节点链接
- 19) mihomo 片段
- 20) 删除协议
- 21) 改端口
- 22) 换伪装目标
- 23) 更新核心
- 24) 备份配置
- 25) 卸载
- 26) 订阅地址
- 27) 状态检查
- 28) 系统优化（BBR/fail2ban）
+ 18) 查看节点      19) mihomo 片段
+ 20) 删除协议      21) 改端口
+ 22) 换伪装目标    23) 更新核心
+ 24) 备份配置      25) 卸载
+ 26) 订阅地址      27) 状态检查
+ 28) 系统优化
 
   0) 退出
 MENU
