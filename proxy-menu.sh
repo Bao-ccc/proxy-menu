@@ -414,16 +414,9 @@ apply_firewall() {
     nft add table inet proxy_menu_hop
     nft add chain inet proxy_menu_hop prerouting '{ type nat hook prerouting priority -100; }'
     nft add rule inet proxy_menu_hop prerouting udp dport "${hop/-/:}" redirect to ":$hyport"
-    # 持久化到 firewall.nft 旁文件，开机由 firewall 服务一并加载
-    cat >"$PM_HOME/hop.nft" <<EOF2
-table inet proxy_menu_hop {
-  chain prerouting {
-    type nat hook prerouting priority -100;
-    udp dport ${hop/-/:} redirect to :$hyport
-  }
-}
-EOF2
+    # 持久化：hop 表并入 firewall.nft（见下方 nft 分支），开机由 firewall 服务加载
   fi
+  [[ -z "$hop" && "${PM_NO_SYSTEMD:-0}" != "1" ]] && nft delete table inet proxy_menu_hop 2>/dev/null || true
   # ufw / firewalld 在管就交给它们
   if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
     # ufw 多端口写法是 "80,443/tcp"（协议只在末尾），逐个放行最稳，也避开单条 15 端口上限
@@ -446,6 +439,15 @@ EOF2
       [[ -n "$udp_ports" ]] && echo "    udp dport { ${udp_ports//,/, } } accept"
       echo "  }"
       echo "}"
+      local hop2; hop2="$(state_get '.protocols.hysteria2.hop')"
+      if [[ -n "$hop2" ]]; then
+        echo "table inet proxy_menu_hop {"
+        echo "  chain prerouting {"
+        echo "    type nat hook prerouting priority -100;"
+        echo "    udp dport ${hop2/-/:} redirect to :$(proto_get hysteria2 port)"
+        echo "  }"
+        echo "}"
+      fi
     } >"$PM_HOME/firewall.nft"
     cat >"$PM_SYSTEMD_DIR/proxy-menu-firewall.service" <<EOF
 [Unit]
@@ -456,20 +458,13 @@ Wants=network-pre.target
 Type=oneshot
 ExecStart=/usr/sbin/nft -f $PM_HOME/firewall.nft
 ExecStop=/usr/sbin/nft delete table inet proxy_menu
+ExecStop=-/usr/sbin/nft delete table inet proxy_menu_hop
 RemainAfterExit=yes
 [Install]
 WantedBy=multi-user.target
 EOF
     if [[ "${PM_NO_SYSTEMD:-0}" != "1" ]]; then
       nft delete table inet proxy_menu 2>/dev/null || true
-  if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
-    for pr in $(jq -r '.protocols[] | "\(.port)/\(if .net=="udp" then "udp" else "tcp" end)"' "$PM_STATE" 2>/dev/null); do
-      ufw delete allow "$pr" >/dev/null 2>&1 || true
-    done
-    local sp; sp="$(state_get '.sub_port')"
-    [[ -n "$sp" ]] && ufw delete allow "$sp/tcp" >/dev/null 2>&1 || true
-  fi
-  id pmssh >/dev/null 2>&1 && userdel -r pmssh >/dev/null 2>&1 || true
       nft -f "$PM_HOME/firewall.nft" 2>/dev/null || warn "nft 规则加载失败，请手动检查"
       systemctl daemon-reload 2>/dev/null || true
       systemctl enable proxy-menu-firewall >/dev/null 2>&1 || true
@@ -925,7 +920,18 @@ add_tls_proto() { # add_tls_proto <键> <名称> <tcp|udp>
     local hop=""
     if [[ "$(ask '开启端口跳跃（抗 UDP QoS，需安全组放行一段 UDP）？[y/N] ')" =~ ^[Yy]$ ]]; then
       hop="$(ask '跳跃端口范围（如 20000-30000，回车随机一段）：')"
-      [[ "$hop" =~ ^[0-9]+-[0-9]+$ ]] || hop="$((RANDOM%20000+20000))-$((RANDOM%20000+40000))"
+      if [[ "$hop" =~ ^([0-9]+)-([0-9]+)$ ]]; then
+        local hs="${BASH_REMATCH[1]}" he="${BASH_REMATCH[2]}" used overlap=0 up
+        if (( hs < 10000 || he > 65535 || hs >= he || he - hs > 20000 )); then
+          err "跳跃范围不合法（需 10000-65535 内、跨度不超过 20000）"; return 1
+        fi
+        for up in $(jq -r '.protocols[].port' "$PM_STATE"); do
+          (( up >= hs && up <= he )) && overlap=1
+        done
+        [[ "$overlap" == "1" ]] && { err "跳跃范围与已装协议端口重叠，换一段"; return 1; }
+      else
+        hop="$((RANDOM%15000+20000))-$((RANDOM%15000+45000))"
+      fi
       info "端口跳跃范围 $hop，请在云安全组放行 UDP $hop"
     fi
     proto_set "$key" "$(jq -n --arg net "$net" --argjson port "$port" \
@@ -1595,6 +1601,7 @@ uninstall_all() {
   systemctl disable --now wg-quick@pm-wg0 proxy-menu-sshd proxy-menu-cert.timer \
     proxy-menu-firewall >/dev/null 2>&1 || true
   nft delete table inet proxy_menu 2>/dev/null || true
+  nft delete table inet proxy_menu_hop 2>/dev/null || true
   if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
     for pr in $(jq -r '.protocols[] | "\(.port)/\(if .net=="udp" then "udp" else "tcp" end)"' "$PM_STATE" 2>/dev/null); do
       ufw delete allow "$pr" >/dev/null 2>&1 || true
