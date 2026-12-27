@@ -11,6 +11,21 @@ Debian 12/13 VPS 上 root 执行，进菜单勾哪个装哪个：
 curl -fsSL https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main/proxy-menu.sh -o proxy-menu.sh && bash proxy-menu.sh
 ```
 
+## 实测版本组合
+
+脚本默认自动取各核心最新版（含 beta）。以下组合已在真实 VPS 上
+全协议实测通过（2026-12-27，17 协议 + 订阅 + Sudoku 双伪装）：
+
+| 核心 | 实测版本 |
+|---|---|
+| sing-box | 1.15.0-beta.6 |
+| Xray | 26.12.22 |
+| tsudoku | 2.0.0 |
+
+想稳妥可指定版本安装，例如
+`SINGBOX_VERSION=1.15.0-beta.6 XRAY_VERSION=26.12.22 ./proxy-menu.sh`；
+菜单 23 更新核心前自动备份、失败自动回滚。
+
 ## 架构
 
 - **sing-box 是主力核心**，与手机客户端 Rift 同核。版本不写死：安装/更新时

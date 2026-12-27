@@ -521,6 +521,7 @@ gen_decoy() { # Sudoku fallback 伪装站：探测者看到普通网页而非空
 <p>This is the default web page for this server.</p></body></html>
 HTML
 }
+
 svc() { # svc <xray|singbox|sudoku> <restart|stop>
   [[ "${PM_NO_SYSTEMD:-0}" == "1" ]] && return 0
   if [[ "$2" == "restart" ]]; then
@@ -1377,17 +1378,44 @@ show_status() {
     echo "目标版本（自动追最新）：Xray v$XRAY_VERSION / sing-box v$SINGBOX_VERSION"
   echo "公网 IPv4：$(state_get '.public_ipv4')  IPv6：$(state_get '.public_ipv6')"
   echo "证书：$(state_get '.cert_mode') $(state_get '.domain') 到期 $(cert_expiry)"
+  # 证书剩余天数
+  if cert_ready; then
+    local end_ts now_ts days
+    end_ts="$(date -d "$(cert_expiry)" +%s 2>/dev/null || echo 0)"
+    now_ts="$(date +%s)"
+    if [[ "$end_ts" -gt 0 ]]; then
+      days=$(( (end_ts - now_ts) / 86400 ))
+      echo "证书剩余：${days} 天$([[ $days -lt 15 ]] && echo '（不足 15 天，请检查续期）')"
+    fi
+  fi
   local k
   if [[ -z "$(installed_keys)" ]]; then echo "尚未安装任何协议"; return; fi
+  echo "协议与端口监听："
   for k in $(installed_keys); do
-    printf '  %-24s %s/%s\n' "${PROTO_NAMES[$k]:-$k}" \
-      "$(proto_get "$k" net)" "$(proto_get "$k" port)"
+    local net port listen="?"
+    net="$(proto_get "$k" net)"; port="$(proto_get "$k" port)"
+    if command -v ss >/dev/null; then
+      if ss -tuln 2>/dev/null | grep -qE "[:.]$port[[:space:]]"; then
+        listen="监听中"
+      else
+        listen="未监听!"
+      fi
+    fi
+    printf '  %-24s %s/%s  %s\n' "${PROTO_NAMES[$k]:-$k}" "$net" "$port" "$listen"
   done
+  echo "服务状态："
   local s
-  for s in xray singbox; do
-    printf '  服务 proxy-menu-%s：%s\n' "$s" \
-      "$(systemctl is-active "proxy-menu-$s" 2>/dev/null || echo 未运行)"
+  for s in xray singbox sudoku decoy sub sshd; do
+    local st
+    st="$(systemctl is-active "proxy-menu-$s" 2>/dev/null || true)"
+    [[ -n "$st" && "$st" != "inactive" ]] && printf '  proxy-menu-%s：%s\n' "$s" "$st"
   done
+  if proto_exists wireguard; then
+    printf '  wg-quick@pm-wg0：%s\n' "$(systemctl is-active wg-quick@pm-wg0 2>/dev/null || echo 未运行)"
+  fi
+  local tv="未安装"
+  [[ -x "$SUDOKU_BIN" ]] && tv="$("$SUDOKU_BIN" --version 2>/dev/null | head -1 || echo 已安装)"
+  echo "已装 tsudoku：$tv"
 }
 
 pick_installed() { # 输出选中的协议键
@@ -1533,7 +1561,7 @@ menu() {
  20) 删除协议               21) 改端口
  22) 换伪装目标域名         23) 更新核心（最新版，可回滚）
  24) 备份配置               25) 卸载
- 26) 订阅地址（生成/刷新）
+ 26) 订阅地址（生成/刷新）  27) 状态检查
   0) 退出
 MENU
     case "$(ask '选择：')" in
@@ -1548,7 +1576,7 @@ MENU
       18) show_nodes ;; 19) show_mihomo ;;
       20) remove_proto ;; 21) change_port ;; 22) change_target ;;
       23) update_cores ;; 24) backup_all ;; 25) uninstall_all ;;
-      26) setup_subscription ;;
+      26) setup_subscription ;; 27) show_status ;;
       0) exit 0 ;;
       *) warn "选择无效" ;;
     esac
