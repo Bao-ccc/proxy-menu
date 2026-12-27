@@ -1788,12 +1788,34 @@ show_header() { # 菜单顶部精简状态（3-4 行），详细看菜单 27
 pause_menu() { # 查看类操作后停住，方便复制
   [[ -t 0 ]] && read -r -p "按回车返回菜单..." _ || true
 }
-system_tuning() { # 可选：BBR + fail2ban，选择权在用户
-  echo "当前拥塞控制：$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null)"
-  if [[ "$(ask '开启 BBR？[y/N] ')" =~ ^[Yy]$ ]]; then
-    printf 'net.core.default_qdisc=fq\nnet.ipv4.tcp_congestion_control=bbr\n' > /etc/sysctl.d/99-proxy-menu-bbr.conf
+system_tuning() { # 可选：BBR 分档调优 + fail2ban，选择权在用户
+  local cc mem buf
+  cc="$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null)"
+  mem="$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)"
+  echo "当前拥塞控制：$cc  内存：${mem}MB"
+  if [[ -f /etc/sysctl.d/99-proxy-menu-bbr.conf ]]; then
+    if [[ "$(ask '已开启调优，恢复原厂？[y/N] ')" =~ ^[Yy]$ ]]; then
+      rm -f /etc/sysctl.d/99-proxy-menu-bbr.conf
+      sysctl --system >/dev/null 2>&1
+      ok "已恢复，重启后完全生效"
+      return
+    fi
+  elif [[ "$(ask '开启 BBR+fq 按内存分档调优？[y/N] ')" =~ ^[Yy]$ ]]; then
+    if (( mem < 768 )); then buf=8388608
+    elif (( mem < 1536 )); then buf=16777216
+    else buf=33554432; fi
+    cat > /etc/sysctl.d/99-proxy-menu-bbr.conf <<EOF
+net.core.default_qdisc=fq
+net.ipv4.tcp_congestion_control=bbr
+net.core.rmem_max=$buf
+net.core.wmem_max=$buf
+net.ipv4.tcp_rmem=4096 87380 $buf
+net.ipv4.tcp_wmem=4096 65536 $buf
+net.ipv4.tcp_fastopen=3
+net.ipv4.tcp_mtu_probing=1
+EOF
     sysctl --system >/dev/null 2>&1
-    ok "BBR 已开启：$(sysctl -n net.ipv4.tcp_congestion_control)"
+    ok "BBR 已开启：$(sysctl -n net.ipv4.tcp_congestion_control)，缓冲 $((buf/1048576))MB 档"
   fi
   if [[ "$(ask '安装 fail2ban 保护 SSH？[y/N] ')" =~ ^[Yy]$ ]]; then
     apt-get update -qq && apt-get install -y -qq fail2ban >/dev/null 2>&1 \
