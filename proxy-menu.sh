@@ -1808,8 +1808,8 @@ menu() {
     echo
     local cols; cols="$(tput cols 2>/dev/null || echo 80)"
     if [[ "$cols" -lt 90 ]]; then
-      cat <<'MENU'
--- 添加协议 --
+      cat <<MENU
+${c_grn}-- 添加协议 --${c_off}
   1) VLESS-Vision   2) VLESS-XHTTP
   3) VMess          4) Trojan
   5) Shadowsocks    6) SOCKS
@@ -1820,7 +1820,7 @@ menu() {
  15) Naive         16) Sudoku v2
  17) WireGuard
 
--- 管理 --
+${c_yel}-- 管理 --${c_off}
  18) 查看节点      19) mihomo 片段
  20) 删除协议      21) 改端口
  22) 换伪装目标    23) 更新核心
@@ -1843,7 +1843,7 @@ MENU
  15) Naive                  16) Sudoku v2（tsudoku）
  17) WireGuard（内核）
 
--- 管理 --
+${c_yel}-- 管理 --${c_off}
  18) 查看节点链接           19) 查看 mihomo/Nikki 片段
  20) 删除协议               21) 改端口
  22) 换伪装目标域名         23) 更新核心（最新版，可回滚）
