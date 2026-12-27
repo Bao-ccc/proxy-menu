@@ -631,10 +631,15 @@ gen_singbox_config() {
       users:[{name:"user", password:$p.password}], tls:$tls}')"
   fi
   if proto_exists hysteria2; then
+    # 旧安装没有混淆密码时补生成（salamander 混淆，官方推荐）
+    if [[ -z "$(state_get '.protocols.hysteria2.obfs_password')" ]]; then
+      state_set_str '.protocols.hysteria2.obfs_password' "$(rand_pass)"
+    fi
     p="$(jq -c '.protocols.hysteria2' "$PM_STATE")"
     add_in "$(jq -n --argjson p "$p" --argjson tls "$tls_obj" '{
       type:"hysteria2", tag:"hy2-in", listen:"::", listen_port:$p.port,
       users:[{name:"user", password:$p.password}],
+      obfs:{type:"salamander", password:$p.obfs_password},
       tls:($tls + {alpn:["h3"]})}')"
   fi
   if proto_exists tuic; then
@@ -827,8 +832,14 @@ add_tls_proto() { # add_tls_proto <键> <名称> <tcp|udp>
   already "$key" "$name" && return 0
   ensure_cert || return 1
   local port; port="$(ask_port "$net" "$name")" || return 1
-  proto_set "$key" "$(jq -n --arg net "$net" --argjson port "$port" \
-    --arg pw "$(rand_pass)" '{net:$net,port:$port,password:$pw}')"
+  if [[ "$key" == "hysteria2" ]]; then
+    proto_set "$key" "$(jq -n --arg net "$net" --argjson port "$port" \
+      --arg pw "$(rand_pass)" --arg obfs "$(rand_pass)" \
+      '{net:$net,port:$port,password:$pw,obfs_password:$obfs}')"
+  else
+    proto_set "$key" "$(jq -n --arg net "$net" --argjson port "$port" \
+      --arg pw "$(rand_pass)" '{net:$net,port:$port,password:$pw}')"
+  fi
   apply_all && { ok "$name 已安装"; show_nodes; }
 }
 add_shadowsocks() {
@@ -998,7 +1009,7 @@ show_nodes() {
   fi
   if proto_exists hysteria2; then
     local p; p="$(jq -c .protocols.hysteria2 "$PM_STATE")"
-    links+=("hysteria2://$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&insecure=${ins}&alpn=h3#PM-Hysteria2")
+    links+=("hysteria2://$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&insecure=${ins}&alpn=h3&obfs=salamander&obfs-password=$(jq -r .obfs_password <<<"$p")#PM-Hysteria2")
   fi
   if proto_exists anytls; then
     local p; p="$(jq -c .protocols.anytls "$PM_STATE")"
@@ -1133,6 +1144,8 @@ EOF
     sni: $host
     skip-cert-verify: $skip
     alpn: [h3]
+    obfs: salamander
+    obfs-password: $(jq -r .obfs_password <<<"$p")
 EOF
   fi
   if proto_exists anytls; then local p; p="$(jq -c .protocols.anytls "$PM_STATE")"
