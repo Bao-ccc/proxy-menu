@@ -94,7 +94,7 @@ check_system() {
 }
 install_deps() {
   local need=()
-  for c in curl jq openssl unzip tar ss nft; do
+  for c in curl jq openssl unzip tar ss nft python3; do
     command -v "$c" >/dev/null 2>&1 || need+=("$c")
   done
   command -v wg >/dev/null 2>&1 || need+=(wireguard-tools)
@@ -103,7 +103,7 @@ install_deps() {
   [[ ${#need[@]} -eq 0 ]] && return 0
   info "安装依赖：${need[*]}"
   apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-    curl jq openssl unzip tar iproute2 nftables wireguard-tools socat qrencode ca-certificates
+    curl jq openssl unzip tar iproute2 nftables wireguard-tools socat qrencode ca-certificates python3
 }
 
 # ---------- 工具 ----------
@@ -493,7 +493,29 @@ LimitNOFILE=1048576
 [Install]
 WantedBy=multi-user.target
 EOF
+  cat >"$PM_SYSTEMD_DIR/proxy-menu-decoy.service" <<EOF
+[Unit]
+Description=proxy-menu decoy site
+After=network.target
+[Service]
+ExecStart=/usr/bin/python3 -m http.server 18080 --bind 127.0.0.1 --directory $PM_HOME/decoy
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+[Install]
+WantedBy=multi-user.target
+EOF
   systemctl daemon-reload 2>/dev/null || true
+}
+gen_decoy() { # Sudoku fallback 伪装站：探测者看到普通网页而非空端口
+  mkdir -p "$PM_HOME/decoy"
+  [[ -f "$PM_HOME/decoy/index.html" ]] || cat >"$PM_HOME/decoy/index.html" <<'HTML'
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<title>Welcome</title></head><body><h1>It works!</h1>
+<p>This is the default web page for this server.</p></body></html>
+HTML
 }
 svc() { # svc <xray|singbox|sudoku> <restart|stop>
   [[ "${PM_NO_SYSTEMD:-0}" == "1" ]] && return 0
@@ -706,10 +728,13 @@ apply_all() {
   fi
   if proto_exists sudoku; then
     install_sudoku || return 1
+    gen_decoy
+    svc decoy restart || return 1
     gen_sudoku_config
     svc sudoku restart || return 1
   else
     svc sudoku stop
+    svc decoy stop
   fi
   if proto_exists wireguard; then
     gen_wg_config
@@ -899,7 +924,8 @@ gen_sudoku_config() {
     "private-key":$p.server_private,
     users:[{alias:"user", key:$p.credential}],
     httpht:{enable:true},
-    fallback:"127.0.0.1:80"}' >"$PM_HOME/sudoku.json"
+    "padding-rate":0.1,
+    fallback:"127.0.0.1:18080"}' >"$PM_HOME/sudoku.json"
   chmod 600 "$PM_HOME/sudoku.json"
 }
 add_sudoku() {
@@ -1049,9 +1075,9 @@ EOF
   if proto_exists sudoku; then
     local sp; sp="$(jq -c .protocols.sudoku "$PM_STATE")"
     local payload
-    echo "Sudoku v2（无伪装）: sudoku://$(jq -r .user_private <<<"$sp")@$host:$(jq -r .port <<<"$sp")?server_key=$(jq -r .server_public <<<"$sp")&httpmask_disable=true#PM-Sudoku"
-    echo "Sudoku v2（HTTP 伪装）: sudoku://$(jq -r .user_private <<<"$sp")@$host:$(jq -r .port <<<"$sp")?server_key=$(jq -r .server_public <<<"$sp")&httpmask_disable=false#PM-Sudoku-HTTP"
-    echo "  服务器 $host  端口 $(jq -r .port <<<"$sp")  表格类型 prefer_ascii  填充率 0  UDP on"
+    echo "Sudoku v2（无伪装）: sudoku://$(jq -r .user_private <<<"$sp")@$host:$(jq -r .port <<<"$sp")?server_key=$(jq -r .server_public <<<"$sp")&httpmask_disable=true&padding_rate=0.1#PM-Sudoku"
+    echo "Sudoku v2（HTTP 伪装）: sudoku://$(jq -r .user_private <<<"$sp")@$host:$(jq -r .port <<<"$sp")?server_key=$(jq -r .server_public <<<"$sp")&httpmask_disable=false&padding_rate=0.1#PM-Sudoku-HTTP"
+    echo "  服务器 $host  端口 $(jq -r .port <<<"$sp")  表格类型 prefer_ascii  填充率 0.1  UDP on"
   fi
 
   if proto_exists masque; then
@@ -1242,7 +1268,7 @@ EOF
     key: "$(jq -r .user_private <<<"$sp")"
     server-key: "$(jq -r .server_public <<<"$sp")"
     table-type: prefer_ascii
-    padding-rate: 0
+    padding-rate: 0.1
     # 服务端同端口同时接受无伪装与 HTTP 伪装；开伪装加下面两行：
     # httpmask:
     #   disable: false
@@ -1308,10 +1334,11 @@ change_port() {
 }
 change_target() {
   local k other target
-  echo "  1) VLESS-REALITY-Vision"; echo "  2) VLESS-REALITY-XHTTP"
+  echo "  1) VLESS-REALITY-Vision"; echo "  2) VLESS-REALITY-XHTTP"; echo "  3) ShadowTLS"
   case "$(ask '选择：')" in
     1) k=vless_vision; other="$(proto_get vless_xhttp target)" ;;
     2) k=vless_xhttp; other="$(proto_get vless_vision target)" ;;
+    3) k=shadowtls; other="" ;;
     *) err "选择无效"; return 1 ;;
   esac
   proto_exists "$k" || { err "${PROTO_NAMES[$k]} 未安装"; return 1; }
@@ -1328,11 +1355,13 @@ update_cores() {
   local b; b="$(mktemp -d)"
   [[ -x "$XRAY_BIN" ]] && cp "$XRAY_BIN" "$b/xray"
   [[ -x "$SINGBOX_BIN" ]] && cp "$SINGBOX_BIN" "$b/sing-box"
-  rm -f "$XRAY_BIN" "$SINGBOX_BIN"
+  [[ -x "$SUDOKU_BIN" ]] && cp "$SUDOKU_BIN" "$b/sudoku"
+  rm -f "$XRAY_BIN" "$SINGBOX_BIN" "$SUDOKU_BIN"
   if apply_all; then ok "核心已更新"; else
     warn "更新失败，回滚旧核心"
     [[ -f "$b/xray" ]] && install -m 755 "$b/xray" "$XRAY_BIN"
     [[ -f "$b/sing-box" ]] && install -m 755 "$b/sing-box" "$SINGBOX_BIN"
+    [[ -f "$b/sudoku" ]] && install -m 755 "$b/sudoku" "$SUDOKU_BIN"
     apply_all
   fi
   rm -rf "$b"
@@ -1344,12 +1373,12 @@ backup_all() {
 }
 uninstall_all() {
   [[ "$(ask '确认卸载 proxy-menu（服务、核心、防火墙规则）？[y/N] ')" =~ ^[Yy]$ ]] || return 0
-  svc xray stop; svc singbox stop
+  svc xray stop; svc singbox stop; svc sudoku stop; svc decoy stop
   systemctl disable --now wg-quick@pm-wg0 proxy-menu-sshd proxy-menu-cert.timer \
     proxy-menu-firewall >/dev/null 2>&1 || true
   nft delete table inet proxy_menu 2>/dev/null || true
   rm -f "$PM_SYSTEMD_DIR"/proxy-menu-*.service "$PM_SYSTEMD_DIR"/proxy-menu-*.timer
-  rm -f "$XRAY_BIN" "$SINGBOX_BIN" "$PM_WG_CONF"
+  rm -f "$XRAY_BIN" "$SINGBOX_BIN" "$SUDOKU_BIN" "$PM_WG_CONF"
   systemctl daemon-reload 2>/dev/null || true
   if [[ "$(ask '连同配置/证书/密钥一起删除？[y/N] ')" =~ ^[Yy]$ ]]; then
     rm -rf "$PM_HOME"; ok "已全部卸载"
