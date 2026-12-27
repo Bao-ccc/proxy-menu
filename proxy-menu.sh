@@ -466,15 +466,6 @@ EOF2
       [[ -n "$udp_ports" ]] && echo "    udp dport { ${udp_ports//,/, } } accept"
       echo "  }"
       echo "}"
-      local hop2; hop2="$(state_get '.protocols.hysteria2.hop')"
-      if [[ -n "$hop2" ]]; then
-        echo "table inet proxy_menu_hop {"
-        echo "  chain prerouting {"
-        echo "    type nat hook prerouting priority -100;"
-        echo "    udp dport ${hop2/-/:} redirect to :$(proto_get hysteria2 port)"
-        echo "  }"
-        echo "}"
-      fi
     } >"$PM_HOME/firewall.nft"
     cat >"$PM_SYSTEMD_DIR/proxy-menu-firewall.service" <<EOF
 [Unit]
