@@ -70,14 +70,8 @@ curl -fsSL https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main/proxy-menu.
 - **证书**：需要证书的协议统一问一次域名，ACME（Let's Encrypt）自动申请、
   systemd 定时器自动续期、多协议共用一张。没域名可用自签（Naive 除外，
   客户端强制真证书）。代理域名建议与博客等主站分开。
-- **伪装目标**（REALITY/ShadowTLS 偷证书）：候选池
-  www.samsung.com、dl.google.com、www.nvidia.com、developer.nvidia.com、
-  www.ti.com、slack.com、www.autodesk.com、www.intel.com、addons.mozilla.org，
-  亚太：www.sony.co.jp、www.softbank.jp（日）、www.hkt.com（港）、
-  www.asus.com、www.gigabyte.com（台）、www.lg.com（韩）。
-  装时在 VPS 上实测 TLS 1.3/h2/延迟/跳转，挑合格里最快的；也可手动填
-  （如 gateway.icloud.com，只提醒不拦截）。apple/icloud/microsoft 不进
-  默认池——新版 Xray 对偷这些目标打印警告。
+- **伪装目标**（REALITY/ShadowTLS）：内置预设目标池（欧美 + 亚太），
+  装时在 VPS 上实测挑合格里最快的；也可手动填，只提醒不拦截。
 - **密钥**只在 VPS 本地生成（/etc/proxy-menu，权限 600），不进仓库。
   SOCKS/HTTP/SSH 强制账号密码。不带 Web 面板。
 
