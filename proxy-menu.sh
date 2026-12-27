@@ -223,6 +223,7 @@ pick_target() { # pick_target <已用目标(可空)> -> 输出域名
 
 # ---------- 证书 ----------
 cert_ready() { [[ -s "$PM_CERT_DIR/fullchain.pem" && -s "$PM_CERT_DIR/privkey.pem" ]]; }
+sub_https_ready() { [[ -n "$(state_get '.domain')" ]] && cert_ready; }
 cert_expiry() {
   cert_ready || { printf '无证书'; return; }
   openssl x509 -in "$PM_CERT_DIR/fullchain.pem" -noout -enddate 2>/dev/null | cut -d= -f2
@@ -1074,6 +1075,9 @@ add_ssh() {
   warn "sing-box 的 SSH 只有出站（客户端），服务端用系统 OpenSSH 独立实例，不动你现有的 SSH 登录端口"
   local port pw; port="$(ask_port tcp "SSH")" || return 1
   pw="$(rand_pass)"
+  if id pmssh >/dev/null 2>&1 && [[ ! -f "$PM_HOME/.pmssh_created" ]]; then
+    err "系统已有 pmssh 账号（非脚本创建），拒绝重置其密码，请先改名或删除后重试"; return 1
+  fi
   if ! id pmssh >/dev/null 2>&1; then useradd -m -s /usr/sbin/nologin pmssh && touch "$PM_HOME/.pmssh_created"; fi
   printf 'pmssh:%s\n' "$pw" | chpasswd
   [[ -f "$PM_HOME/ssh_host_ed25519_key" ]] || \
@@ -1475,7 +1479,7 @@ gen_subscription() { # 把节点链接打包成 base64 订阅文件（Rift 订�
   chmod 600 "$PM_HOME/sub/$token.txt" "$PM_HOME/links.txt"
 }
 setup_subscription() {
-  if [[ -z "$(state_get '.domain')" || ! -f "$PM_HOME/cert/fullchain.pem" ]]; then
+  if ! sub_https_ready; then
     warn "无域名证书，订阅将走明文 HTTP，全部节点密钥明文过网"
     [[ "$(ask '仍要开启明文订阅？[y/N] ')" =~ ^[Yy]$ ]] || { info "已取消"; return 0; }
   fi
@@ -1533,7 +1537,7 @@ EOF
   systemctl daemon-reload 2>/dev/null || true
   svc sub restart || return 1
   apply_firewall
-  if [[ -n "$domain" && -f "$PM_HOME/cert/fullchain.pem" ]]; then
+  if sub_https_ready; then
     scheme="https"; host="$domain"
   else
     scheme="http"; host="$(state_get '.public_ipv4')"
