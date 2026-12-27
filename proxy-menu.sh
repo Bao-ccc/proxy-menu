@@ -1800,7 +1800,11 @@ system_tuning() { # 可选：BBR 分档调优 + fail2ban，选择权在用户
       ok "已恢复，重启后完全生效"
       return
     fi
-  elif [[ "$(ask '开启 BBR+fq 按内存分档调优？[y/N] ')" =~ ^[Yy]$ ]]; then
+  elif [[ "$(ask '开启 BBR+fq 按内存分档调优？含缓冲/fastopen 等系统级参数，全系统 TCP 生效 [y/N] ')" =~ ^[Yy]$ ]]; then
+    modprobe tcp_bbr 2>/dev/null || true
+    if ! sysctl -n net.ipv4.tcp_available_congestion_control 2>/dev/null | grep -qw bbr; then
+      err "内核无 BBR 模块，无法开启"; return
+    fi
     if (( mem < 384 )); then buf=4194304
     elif (( mem < 768 )); then buf=8388608
     elif (( mem < 1536 )); then buf=16777216
@@ -1817,9 +1821,16 @@ net.ipv4.tcp_mtu_probing=1
 net.ipv4.tcp_notsent_lowat=16384
 net.ipv4.tcp_slow_start_after_idle=0
 net.core.somaxconn=4096
+net.ipv4.ip_local_port_range=1024 65535
+net.ipv4.tcp_max_syn_backlog=4096
+net.ipv4.tcp_tw_reuse=1
 EOF
-    sysctl --system >/dev/null 2>&1
-    ok "BBR 已开启：$(sysctl -n net.ipv4.tcp_congestion_control)，缓冲 $((buf/1048576))MB 档"
+    sysctl -p /etc/sysctl.d/99-proxy-menu-bbr.conf >/dev/null 2>&1
+    if [[ "$(sysctl -n net.ipv4.tcp_congestion_control)" == "bbr" ]]; then
+      ok "BBR 已开启，缓冲 $((buf/1048576))MB 档"
+    else
+      err "BBR 未生效，当前：$(sysctl -n net.ipv4.tcp_congestion_control)"
+    fi
   fi
 }
 fail2ban_setup() {
