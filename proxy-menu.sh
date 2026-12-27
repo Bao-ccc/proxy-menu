@@ -31,7 +31,11 @@ TARGET_POOL=(
 )
 
 # ---------- 输出 ----------
-c_red=$'\033[31m'; c_grn=$'\033[32m'; c_yel=$'\033[33m'; c_cyn=$'\033[36m'; c_off=$'\033[0m'
+if [[ -n "${NO_COLOR:-}" || ! -t 1 ]]; then
+  c_red=""; c_grn=""; c_yel=""; c_cyn=""; c_off=""
+else
+  c_red=$'\033[31m'; c_grn=$'\033[32m'; c_yel=$'\033[33m'; c_cyn=$'\033[36m'; c_off=$'\033[0m'
+fi
 info()  { printf '%s[*]%s %s\n' "$c_cyn" "$c_off" "$*"; }
 ok()    { printf '%s[✓]%s %s\n' "$c_grn" "$c_off" "$*"; }
 warn()  { printf '%s[!]%s %s\n' "$c_yel" "$c_off" "$*" >&2; }
@@ -513,65 +517,12 @@ WantedBy=multi-user.target
 EOF
   systemctl daemon-reload 2>/dev/null || true
 }
-gen_decoy() { # Sudoku fallback 伪装站：朴素个人小站，每台随机，避免千站一面成指纹
+gen_decoy() { # Sudoku fallback 伪装站：探测者看到普通网页而非空端口
   mkdir -p "$PM_HOME/decoy"
-  local f="$PM_HOME/decoy/index.html"
-  # 已有自备页面不动；旧版默认页（It works!）升级时换掉
-  if [[ -f "$f" ]] && ! grep -q '<h1>It works!</h1>' "$f"; then return 0; fi
-  local -a names=("Trail Notes" "Quiet Miles" "The Slow Path" "Notes from the Hills"
-    "A Walker's Journal" "Paper Trails" "Northbound Notes" "The Reading Trail")
-  local -a authors=(Alex Sam Jordan Robin Casey Jamie Morgan Taylor)
-  local -a titles=("A short loop above the river" "Rereading an old favourite"
-    "Notes on walking in the rain" "The book I keep lending out"
-    "Sunday miles and a thermos" "What I underlined this week"
-    "A path I had not taken before" "Slow mornings, long chapters")
-  local -a bodies=(
-    "Took the lower path this time and found the bench by the bend empty. Sat for a while with the thermos and watched the water. Nothing much to report, which is rather the point."
-    "Picked up a novel I first read years ago. Funny how different chapters stand out now. I had forgotten the middle entirely, and it turned out to be the best part."
-    "Light rain most of the way, so the trail was quiet. Boots held up fine. I keep meaning to replace the laces before they give up on me halfway up a hill."
-    "Lent my copy out again, third time this year. I should probably buy a second one, but then I would lend that out too."
-    "Easy miles today, no hurry. Stopped twice to read a few pages where the path widens. Carrying a paperback adds a little weight and a lot of patience."
-    "Underlined more than usual this week. Some sentences you read twice, not because they are hard, but because you want them to stay a bit longer."
-    "Tried the turn I usually walk past. It adds maybe twenty minutes and one very good view. Noted for next time the weather is clear."
-    "Slow start, coffee, then a long chapter before heading out. The walk felt shorter for it. I think the reading sets the pace for the whole day.")
-  local name="${names[RANDOM % ${#names[@]}]}" author="${authors[RANDOM % ${#authors[@]}]}"
-  # 随机抽 3 篇（顺序随机），日期为过去随机天数、由近到远，绝不写未来
-  local -a idx=(0 1 2 3 4 5 6 7) i j t
-  for ((i=${#idx[@]}-1; i>0; i--)); do j=$((RANDOM % (i+1))); t=${idx[i]}; idx[i]=${idx[j]}; idx[j]=$t; done
-  local d1=$((RANDOM % 20 + 2)) d2=$((RANDOM % 40 + 25)) d3=$((RANDOM % 60 + 70))
-  local date1 date2 date3
-  date1="$(date -d "-$d1 days" '+%B %-d, %Y' 2>/dev/null || date '+%B %-d, %Y')"
-  date2="$(date -d "-$d2 days" '+%B %-d, %Y' 2>/dev/null || date '+%B %-d, %Y')"
-  date3="$(date -d "-$d3 days" '+%B %-d, %Y' 2>/dev/null || date '+%B %-d, %Y')"
-  cat >"$f" <<HTML
-<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>$name</title>
-<style>body{font-family:Georgia,serif;max-width:640px;margin:40px auto;padding:0 16px;color:#333;line-height:1.6}
-h1{font-size:26px;margin-bottom:0}h2{font-size:19px;margin-top:32px}
-.small{color:#777;font-size:14px}a{color:#555}</style></head>
-<body>
-<h1>$name</h1>
-<p class="small">Occasional notes on walking and reading, by $author.
-<a href="#notes">Notes</a> &middot; <a href="#about">About</a></p>
-<div id="notes">
-<h2>${titles[${idx[0]}]}</h2>
-<p class="small">$date1</p>
-<p>${bodies[${idx[0]}]}</p>
-<h2>${titles[${idx[1]}]}</h2>
-<p class="small">$date2</p>
-<p>${bodies[${idx[1]}]}</p>
-<h2>${titles[${idx[2]}]}</h2>
-<p class="small">$date3</p>
-<p>${bodies[${idx[2]}]}</p>
-</div>
-<h2 id="about">About</h2>
-<p>I walk most weekends and read most evenings. This page is where the two
-habits meet. No schedule, no newsletter, just notes when there is something
-worth writing down.</p>
-<p class="small">&copy; $author</p>
-</body></html>
+  [[ -f "$PM_HOME/decoy/index.html" ]] || cat >"$PM_HOME/decoy/index.html" <<'HTML'
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<title>Welcome</title></head><body><h1>It works!</h1>
+<p>This is the default web page for this server.</p></body></html>
 HTML
 }
 
@@ -1593,12 +1544,71 @@ selftest() {
 }
 
 # ---------- 菜单 ----------
+show_header() { # 菜单顶部精简状态（3-4 行），详细看菜单 27
+  local xv="-" sv="-" tv="-"
+  [[ -x "$XRAY_BIN" ]] && xv="$("$XRAY_BIN" version 2>/dev/null | awk 'NR==1{print $2}')"
+  [[ -x "$SINGBOX_BIN" ]] && sv="$("$SINGBOX_BIN" version 2>/dev/null | awk 'NR==1{print $3}')"
+  [[ -x "$SUDOKU_BIN" ]] && tv="已装"
+  printf '%sproxy-menu v%s%s  Xray %s / sing-box %s / tsudoku %s\n' \
+    "$c_cyn" "$SCRIPT_VERSION" "$c_off" "$xv" "$sv" "$tv"
+  local ip4 ip6 dom
+  ip4="$(state_get '.public_ipv4')"; ip6="$(state_get '.public_ipv6')"
+  dom="$(state_get '.domain')"
+  echo "公网 ${ip4:-?}${ip6:+ / $ip6}${dom:+  域名 $dom}"
+  local keys; keys="$(installed_keys)"
+  if [[ -n "$keys" ]]; then
+    local line="" k
+    for k in $keys; do
+      line+="${PROTO_NAMES[$k]:-$k}:$(proto_get "$k" port)  "
+    done
+    echo "已装：$line"
+  else
+    echo "尚未安装任何协议"
+  fi
+}
+pause_menu() { # 查看类操作后停住，方便复制
+  [[ -t 0 ]] && read -r -p "按回车返回菜单..." _ || true
+}
 menu() {
   while true; do
     echo
-    echo "===== proxy-menu v$SCRIPT_VERSION（Debian 12/13）====="
-    show_status
-    cat <<'MENU'
+    show_header
+    local cols; cols="$(tput cols 2>/dev/null || echo 80)"
+    if [[ "$cols" -lt 90 ]]; then
+      cat <<'MENU'
+-- 添加协议 --
+  1) VLESS-REALITY-Vision
+  2) VLESS-REALITY-XHTTP
+  3) VMess-WS-TLS
+  4) Trojan
+  5) Shadowsocks
+  6) SOCKS
+  7) HTTP
+  8) SSH
+  9) ShadowTLS
+ 10) AnyTLS
+ 11) Hysteria2
+ 12) TUIC
+ 13) Snell
+ 14) MASQUE
+ 15) Naive
+ 16) Sudoku v2
+ 17) WireGuard
+-- 管理 --
+ 18) 查看节点链接
+ 19) mihomo 片段
+ 20) 删除协议
+ 21) 改端口
+ 22) 换伪装目标
+ 23) 更新核心
+ 24) 备份配置
+ 25) 卸载
+ 26) 订阅地址
+ 27) 状态检查
+  0) 退出
+MENU
+    else
+      cat <<'MENU'
 -- 添加协议（sing-box 原生，菜单选装）--
   1) VLESS-REALITY-Vision    2) VLESS-REALITY-XHTTP（Xray 服务端）
   3) VMess-WS-TLS            4) Trojan
@@ -1617,6 +1627,7 @@ menu() {
  26) 订阅地址（生成/刷新）  27) 状态检查
   0) 退出
 MENU
+    fi
     case "$(ask '选择：')" in
       1) add_vless vision ;; 2) add_vless xhttp ;;
       3) add_vmess ;; 4) add_tls_proto trojan Trojan tcp ;;
@@ -1626,10 +1637,10 @@ MENU
       11) add_tls_proto hysteria2 Hysteria2 udp ;; 12) add_tuic ;;
       13) add_snell ;; 14) add_masque ;;
       15) add_naive ;; 16) add_sudoku ;; 17) add_wireguard ;;
-      18) show_nodes ;; 19) show_mihomo ;;
+      18) show_nodes; pause_menu ;; 19) show_mihomo; pause_menu ;;
       20) remove_proto ;; 21) change_port ;; 22) change_target ;;
       23) update_cores ;; 24) backup_all ;; 25) uninstall_all ;;
-      26) setup_subscription ;; 27) show_status ;;
+      26) setup_subscription; pause_menu ;; 27) show_status; pause_menu ;;
       0) exit 0 ;;
       *) warn "选择无效" ;;
     esac
