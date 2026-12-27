@@ -892,6 +892,7 @@ PubkeyAuthentication yes
 PermitRootLogin no
 AllowUsers pmssh
 AllowTcpForwarding yes
+PermitOpen *:*
 MaxAuthTries 3
 LoginGraceTime 30
 PermitTunnel no
@@ -1073,7 +1074,7 @@ add_ssh() {
   warn "sing-box 的 SSH 只有出站（客户端），服务端用系统 OpenSSH 独立实例，不动你现有的 SSH 登录端口"
   local port pw; port="$(ask_port tcp "SSH")" || return 1
   pw="$(rand_pass)"
-  id pmssh >/dev/null 2>&1 || useradd -m -s /usr/sbin/nologin pmssh
+  if ! id pmssh >/dev/null 2>&1; then useradd -m -s /usr/sbin/nologin pmssh && touch "$PM_HOME/.pmssh_created"; fi
   printf 'pmssh:%s\n' "$pw" | chpasswd
   [[ -f "$PM_HOME/ssh_host_ed25519_key" ]] || \
     ssh-keygen -t ed25519 -f "$PM_HOME/ssh_host_ed25519_key" -N '' -q
@@ -1474,6 +1475,10 @@ gen_subscription() { # 把节点链接打包成 base64 订阅文件（Rift 订�
   chmod 600 "$PM_HOME/sub/$token.txt" "$PM_HOME/links.txt"
 }
 setup_subscription() {
+  if [[ -z "$(state_get '.domain')" || ! -f "$PM_HOME/cert/fullchain.pem" ]]; then
+    warn "无域名证书，订阅将走明文 HTTP，全部节点密钥明文过网"
+    [[ "$(ask '仍要开启明文订阅？[y/N] ')" =~ ^[Yy]$ ]] || { info "已取消"; return 0; }
+  fi
   if [[ -n "$(state_get '.sub_token')" && "$(ask '已有订阅，轮换 token（旧地址失效）？[y/N] ')" =~ ^[Yy]$ ]]; then
     rm -f "$PM_HOME/sub/$(state_get '.sub_token').txt"
     state_set_str '.sub_token' "$(openssl rand -hex 16)"
@@ -1674,12 +1679,12 @@ uninstall_all() {
     local sp; sp="$(state_get '.sub_port')"
     [[ -n "$sp" ]] && ufw delete allow "$sp/tcp" >/dev/null 2>&1 || true
   fi
-  id pmssh >/dev/null 2>&1 && userdel -r pmssh >/dev/null 2>&1 || true
+  [[ -f "$PM_HOME/.pmssh_created" ]] && userdel pmssh >/dev/null 2>&1 || true
   rm -f "$PM_SYSTEMD_DIR"/proxy-menu-*.service "$PM_SYSTEMD_DIR"/proxy-menu-*.timer
   rm -f "$XRAY_BIN" "$SINGBOX_BIN" "$SUDOKU_BIN" "$PM_WG_CONF"
   systemctl daemon-reload 2>/dev/null || true
   if [[ "$(ask '连同配置/证书/密钥一起删除？[y/N] ')" =~ ^[Yy]$ ]]; then
-    if [[ "$PM_HOME" == /etc/proxy-menu || "$PM_HOME" == /root/proxy-menu* ]]; then
+    if [[ "$PM_HOME" == "/etc/proxy-menu" && ! -L "$PM_HOME" ]]; then
       rm -rf "$PM_HOME"; ok "已全部卸载"
     else
       err "PM_HOME=$PM_HOME 不是预期路径，拒绝递归删除，请手动处理"
