@@ -1602,8 +1602,11 @@ show_header() { # 菜单顶部精简状态（3-4 行），详细看菜单 27
   [[ -x "$XRAY_BIN" ]] && xv="$("$XRAY_BIN" version 2>/dev/null | awk 'NR==1{print $2}')"
   [[ -x "$SINGBOX_BIN" ]] && sv="$("$SINGBOX_BIN" version 2>/dev/null | awk 'NR==1{print $3}')"
   [[ -x "$SUDOKU_BIN" ]] && tv="已装"
-  printf '%sproxy-menu v%s%s  Xray %s / sing-box %s / tsudoku %s\n' \
-    "$c_cyn" "$SCRIPT_VERSION" "$c_off" "$xv" "$sv" "$tv"
+  local cores=""
+  [[ "$xv" != "-" ]] && cores+="Xray $xv  "
+  [[ "$sv" != "-" ]] && cores+="sing-box $sv  "
+  [[ "$tv" != "-" ]] && cores+="tsudoku $tv  "
+  printf '%sproxy-menu v%s%s  %s\n' "$c_cyn" "$SCRIPT_VERSION" "$c_off" "${cores:-未装核心}"
   local ip4 ip6 dom
   ip4="$(state_get '.public_ipv4')"; ip6="$(state_get '.public_ipv6')"
   dom="$(state_get '.domain')"
@@ -1626,6 +1629,7 @@ menu() {
   while true; do
     echo
     show_header
+    echo
     local cols; cols="$(tput cols 2>/dev/null || echo 80)"
     if [[ "$cols" -lt 90 ]]; then
       cat <<'MENU'
@@ -1647,6 +1651,7 @@ menu() {
  15) Naive
  16) Sudoku v2
  17) WireGuard
+
 -- 管理 --
  18) 查看节点链接
  19) mihomo 片段
@@ -1658,6 +1663,7 @@ menu() {
  25) 卸载
  26) 订阅地址
  27) 状态检查
+
   0) 退出
 MENU
     else
@@ -1672,12 +1678,14 @@ MENU
  13) Snell                  14) MASQUE（sing-box 1.15）
  15) Naive                  16) Sudoku v2（tsudoku）
  17) WireGuard（内核）
+
 -- 管理 --
  18) 查看节点链接           19) 查看 mihomo/Nikki 片段
  20) 删除协议               21) 改端口
  22) 换伪装目标域名         23) 更新核心（最新版，可回滚）
  24) 备份配置               25) 卸载
  26) 订阅地址（生成/刷新）  27) 状态检查
+
   0) 退出
 MENU
     fi
