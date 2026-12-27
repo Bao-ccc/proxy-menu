@@ -123,8 +123,8 @@ public_ip() { # public_ip 4|6
 refresh_public_ips() {
   local v4 v6
   v4="$(public_ip 4)"; v6="$(public_ip 6)"
-  [[ -n "$v4" ]] && state_set_str '.public_ipv4' "$v4"
-  [[ -n "$v6" ]] && state_set_str '.public_ipv6' "$v6"
+  [[ "$v4" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && state_set_str '.public_ipv4' "$v4"
+  [[ "$v6" == *:* ]] && state_set_str '.public_ipv6' "$v6"
   info "公网 IPv4：${v4:-无}  IPv6：${v6:-无}"
 }
 
@@ -135,6 +135,12 @@ port_in_use() { # port_in_use <tcp|udp> <端口>：系统监听或状态里已�
   if ss -ln"$flags" 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${port}$"; then
     return 0
   fi
+  # 保留端口：订阅、伪装站、acme、ShadowTLS 内层、Hy2 跳跃范围
+  local subp; subp="$(state_get '.sub_port')"
+  [[ "$port" == "$subp" || "$port" == "18080" || "$port" == "80" ]] && return 0
+  jq -e --argjson p "$port" '[.protocols[] | .inner_port // empty] | index($p)' "$PM_STATE" >/dev/null 2>&1 && return 0
+  local hop; hop="$(state_get '.protocols.hysteria2.hop')"
+  if [[ "$hop" =~ ^([0-9]+)-([0-9]+)$ ]] && (( port >= BASH_REMATCH[1] && port <= BASH_REMATCH[2] )); then return 0; fi
   local used
   used="$(jq -r --arg p "$proto" \
     '[.protocols[] | select(.net == $p or .net == "both" or $p == "both") | .port] | .[]' "$PM_STATE" 2>/dev/null)"
@@ -155,7 +161,7 @@ ask_port() { # ask_port <tcp|udp> <协议名> -> 输出端口
     input="$(ask "$name 端口（回车/r=随机 10000-65535，填数字=自定义）：")"
     if [[ -z "$input" || "$input" == "r" || "$input" == "R" ]]; then
       port="$(random_port "$proto")" || return 1
-    elif [[ "$input" =~ ^[0-9]+$ ]] && (( input >= 1 && input <= 65535 )); then
+    elif [[ "$input" =~ ^[0-9]{1,5}$ ]] && (( input >= 1 && input <= 65535 )); then
       port="$input"
       if port_in_use "$proto" "$port"; then
         warn "$proto/$port 已被占用，换一个"; continue
@@ -271,8 +277,8 @@ EOF
   systemctl daemon-reload 2>/dev/null || true
   systemctl enable --now proxy-menu-cert.timer 2>/dev/null || true
 }
-cert_reload_cmd() {
-  printf 'systemctl restart proxy-menu-xray proxy-menu-singbox 2>/dev/null || true'
+cert_reload_cmd() { # 含订阅服务，续期后刷新证书
+  printf 'systemctl restart proxy-menu-xray proxy-menu-singbox proxy-menu-sub 2>/dev/null || true'
 }
 allow_acme_http() { # 80 端口验证/续期需要本机防火墙放行 80（云安全组仍需手动放行）
   if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
@@ -455,6 +461,14 @@ EOF2
     local p fw_fail=0
     for p in ${tcp_ports//,/ }; do ufw allow "$p/tcp" >/dev/null 2>&1 || fw_fail=1; done
     for p in ${udp_ports//,/ }; do ufw allow "$p/udp" >/dev/null 2>&1 || fw_fail=1; done
+    # 回收旧规则：上次记录、本次不再需要的端口删除
+    if [[ -f "$PM_HOME/fw_opened.txt" ]]; then
+      while read -r old; do
+        case " $tcp_ports $udp_ports " in *" ${old%/*} "*) ;; *) ufw delete allow "$old" >/dev/null 2>&1 || true ;; esac
+      done < "$PM_HOME/fw_opened.txt"
+    fi
+    { for p in ${tcp_ports//,/ }; do echo "$p/tcp"; done
+      for p in ${udp_ports//,/ }; do echo "$p/udp"; done } > "$PM_HOME/fw_opened.txt"
     if [[ "$fw_fail" == "1" ]]; then warn "ufw 有端口放行失败，请手动检查 ufw status"; else ok "已通过 ufw 放行端口"; fi
   elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
     local p
@@ -825,18 +839,20 @@ apply_all() {
   write_units
   if has_any "${XRAY_PROTOS[@]}"; then
     install_xray || return 1
+    [[ -f "$PM_HOME/xray.json" ]] && cp "$PM_HOME/xray.json" "$PM_HOME/xray.json.bak"
     gen_xray_config
     "$XRAY_BIN" run -test -config "$PM_HOME/xray.json" >/dev/null 2>&1 \
-      || { err "Xray 配置校验失败：$XRAY_BIN run -test -config $PM_HOME/xray.json"; return 1; }
+      || { err "Xray 配置校验失败，已恢复旧配置"; [[ -f "$PM_HOME/xray.json.bak" ]] && mv "$PM_HOME/xray.json.bak" "$PM_HOME/xray.json"; return 1; }
     svc xray restart || return 1
   else
     svc xray stop
   fi
   if has_any "${SING_PROTOS[@]}"; then
     install_singbox || return 1
+    [[ -f "$PM_HOME/singbox.json" ]] && cp "$PM_HOME/singbox.json" "$PM_HOME/singbox.json.bak"
     gen_singbox_config
     "$SINGBOX_BIN" check -c "$PM_HOME/singbox.json" \
-      || { err "sing-box 配置校验失败"; return 1; }
+      || { err "sing-box 配置校验失败，已恢复旧配置"; [[ -f "$PM_HOME/singbox.json.bak" ]] && mv "$PM_HOME/singbox.json.bak" "$PM_HOME/singbox.json"; return 1; }
     svc singbox restart || return 1
   else
     svc singbox stop
@@ -1455,6 +1471,10 @@ gen_subscription() { # 把节点链接打包成 base64 订阅文件（Rift 订�
   chmod 600 "$PM_HOME/sub/$token.txt" "$PM_HOME/links.txt"
 }
 setup_subscription() {
+  if [[ -n "$(state_get '.sub_token')" && "$(ask '已有订阅，轮换 token（旧地址失效）？[y/N] ')" =~ ^[Yy]$ ]]; then
+    rm -f "$PM_HOME/sub/$(state_get '.sub_token').txt"
+    state_set_str '.sub_token' "$(openssl rand -hex 16)"
+  fi
   gen_subscription
   local token port domain scheme host
   token="$(state_get '.sub_token')"; port="$(state_get '.sub_port')"
@@ -1848,7 +1868,7 @@ init_env() {
   install_deps || { err "依赖安装失败"; exit 1; }
   resolve_versions
   state_init
-  [[ -n "$(state_get '.public_ipv4')" ]] || refresh_public_ips
+  refresh_public_ips
 }
 
 main() {
