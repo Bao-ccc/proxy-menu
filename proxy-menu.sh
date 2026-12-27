@@ -223,9 +223,11 @@ cert_expiry() {
 }
 make_selfsigned() { # make_selfsigned <域名或IP>
   local name="${1:-proxy.local}"
+  local san="DNS:$name"
+  [[ "$name" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ || "$name" == *:* ]] && san="IP:$name"
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
     -keyout "$PM_CERT_DIR/privkey.pem" -out "$PM_CERT_DIR/fullchain.pem" \
-    -days 3650 -subj "/CN=$name" -addext "subjectAltName=DNS:$name" >/dev/null 2>&1
+    -days 825 -subj "/CN=$name" -addext "subjectAltName=$san" >/dev/null 2>&1
   chmod 600 "$PM_CERT_DIR/privkey.pem"
   state_set_str '.cert_mode' 'selfsigned'
   state_set '.cert_insecure' 'true'
@@ -236,7 +238,7 @@ install_acme() {
   [[ -x "$PM_ACME_HOME/acme.sh" ]] && return 0
   info "安装 acme.sh（证书自动申请/续期）"
   local tmp; tmp="$(mktemp -d)"
-  curl -fsSL https://github.com/acmesh-official/acme.sh/archive/refs/heads/master.tar.gz \
+  curl -fsSL https://github.com/acmesh-official/acme.sh/archive/refs/tags/3.1.8.tar.gz \
     | tar -xz -C "$tmp" --strip-components=1 || { err "acme.sh 下载失败"; return 1; }
   (cd "$tmp" && ./acme.sh --install --home "$PM_ACME_HOME" \
      --config-home "$PM_ACME_HOME/config" --cert-home "$PM_ACME_HOME/certs" \
@@ -346,12 +348,12 @@ download_verified() { # download_verified <url> <repo> <tag> <资产名> <输出
     [[ "$actual" == "$digest" ]] || { err "摘要校验失败 $name，已删除"; rm -f "$out"; return 1; }
     ok "$name 摘要校验通过"
   else
-    warn "未能取得 $name 的官方摘要（GitHub API 限流？），跳过校验"
+    err "未能取得 $name 的官方摘要，拒绝安装（稍后重试）"; rm -f "$out"; return 1
   fi
 }
 install_xray() {
   [[ -n "$XRAY_VERSION" ]] || resolve_versions
-  if [[ -x "$XRAY_BIN" ]] && "$XRAY_BIN" version 2>/dev/null | head -1 | grep -q "$XRAY_VERSION"; then
+  if [[ "${PM_FORCE_INSTALL:-0}" != "1" && -x "$XRAY_BIN" ]] && "$XRAY_BIN" version 2>/dev/null | head -1 | grep -q "$XRAY_VERSION"; then
     return 0
   fi
   info "安装 Xray-core v$XRAY_VERSION"
@@ -378,7 +380,7 @@ resolve_versions() {
 
 install_singbox() {
   [[ -n "$SINGBOX_VERSION" ]] || resolve_versions
-  if [[ -x "$SINGBOX_BIN" ]] && "$SINGBOX_BIN" version 2>/dev/null | head -1 | grep -q "$SINGBOX_VERSION"; then
+  if [[ "${PM_FORCE_INSTALL:-0}" != "1" && -x "$SINGBOX_BIN" ]] && "$SINGBOX_BIN" version 2>/dev/null | head -1 | grep -q "$SINGBOX_VERSION"; then
     return 0
   fi
   info "安装 sing-box v$SINGBOX_VERSION"
@@ -442,6 +444,14 @@ WantedBy=multi-user.target
 EOF
     if [[ "${PM_NO_SYSTEMD:-0}" != "1" ]]; then
       nft delete table inet proxy_menu 2>/dev/null || true
+  if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+    for pr in $(jq -r '.protocols[] | "\(.port)/\(if .net=="udp" then "udp" else "tcp" end)"' "$PM_STATE" 2>/dev/null); do
+      ufw delete allow "$pr" >/dev/null 2>&1 || true
+    done
+    local sp; sp="$(state_get '.sub_port')"
+    [[ -n "$sp" ]] && ufw delete allow "$sp/tcp" >/dev/null 2>&1 || true
+  fi
+  id pmssh >/dev/null 2>&1 && userdel -r pmssh >/dev/null 2>&1 || true
       nft -f "$PM_HOME/firewall.nft" 2>/dev/null || warn "nft 规则加载失败，请手动检查"
       systemctl daemon-reload 2>/dev/null || true
       systemctl enable proxy-menu-firewall >/dev/null 2>&1 || true
@@ -851,6 +861,9 @@ EOF
   fi
 
   apply_firewall
+  # 订阅已生成则自动刷新内容，避免拉到旧节点
+  [[ -n "$(state_get '.sub_token')" ]] && gen_subscription
+  return 0
 }
 
 # ---------- 添加协议（第一批） ----------
@@ -981,14 +994,14 @@ add_ssh() {
   apply_all && { ok "SSH 代理已安装"; show_nodes; }
 }
 install_sudoku() { # Sudoku v2 = tsudoku（与 Rift/FlClash 的 v2 对齐）
-  [[ -x "$SUDOKU_BIN" ]] && "$SUDOKU_BIN" keygen >/dev/null 2>&1 && return 0
+  [[ "${PM_FORCE_INSTALL:-0}" != "1" && -x "$SUDOKU_BIN" ]] && "$SUDOKU_BIN" keygen >/dev/null 2>&1 && return 0
   local ver arch
   ver="$(latest_release SUDOKU-ASCII/tsudoku "2.0.0")"
   arch="$(uname -m)"; [[ "$arch" == "aarch64" ]] && arch="arm64" || arch="amd64"
   info "下载 tsudoku v$ver ..."
-  curl -fL --max-time 180 -o "$SUDOKU_BIN.tmp" \
-    "https://github.com/SUDOKU-ASCII/tsudoku/releases/download/v$ver/tsudoku-linux-$arch" \
-    || { rm -f "$SUDOKU_BIN.tmp"; err "tsudoku 下载失败"; return 1; }
+  download_verified "https://github.com/SUDOKU-ASCII/tsudoku/releases/download/v$ver/tsudoku-linux-$arch" \
+    "SUDOKU-ASCII/tsudoku" "v$ver" "tsudoku-linux-$arch" "$SUDOKU_BIN.tmp" \
+    || { rm -f "$SUDOKU_BIN.tmp"; err "tsudoku 下载/校验失败"; return 1; }
   install -m 755 "$SUDOKU_BIN.tmp" "$SUDOKU_BIN"; rm -f "$SUDOKU_BIN.tmp"
 }
 gen_sudoku_config() {
@@ -1367,9 +1380,10 @@ gen_subscription() { # 把节点链接打包成 base64 订阅文件（Rift 订�
   mkdir -p "$PM_HOME/sub"
   # 从 show_nodes 输出提取链接行（去掉 Sudoku 前缀说明与 SSH 备注）
   show_nodes 2>/dev/null | grep -oE '(vless|vmess|trojan|ss|socks|http|tuic|snell|naive\+https|hysteria2|anytls|masque|sudoku)://[^ ]+' \
-    | sed 's/（.*$//' > "$PM_HOME/sub/links.txt"
-  base64 -w0 "$PM_HOME/sub/links.txt" > "$PM_HOME/sub/$token.txt"
-  chmod 600 "$PM_HOME/sub/$token.txt" "$PM_HOME/sub/links.txt"
+    | sed 's/（.*$//' > "$PM_HOME/links.txt"
+  base64 -w0 "$PM_HOME/links.txt" > "$PM_HOME/sub/$token.txt"
+  rm -f "$PM_HOME/sub/links.txt"
+  chmod 600 "$PM_HOME/sub/$token.txt" "$PM_HOME/links.txt"
 }
 setup_subscription() {
   gen_subscription
@@ -1381,7 +1395,22 @@ import http.server, ssl, os, sys
 port = int(sys.argv[1]); directory = sys.argv[2]
 cert = os.path.join(os.path.dirname(directory), "cert", "fullchain.pem")
 key = os.path.join(os.path.dirname(directory), "cert", "privkey.pem")
-handler = lambda *a, **k: http.server.SimpleHTTPRequestHandler(*a, directory=directory, **k)
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        name = self.path.lstrip("/").split("?")[0]
+        # 只响应 <token>.txt，其余一律 404，禁止目录列表与明文 links
+        if "/" in name or not name.endswith(".txt") or len(name) < 20:
+            self.send_error(404); return
+        path = os.path.join(directory, name)
+        if not os.path.isfile(path):
+            self.send_error(404); return
+        data = open(path, "rb").read()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers(); self.wfile.write(data)
+    def log_message(self, *a): pass
+handler = Handler
 httpd = http.server.HTTPServer(("0.0.0.0", port), handler)
 if os.path.exists(cert) and os.path.exists(key):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -1521,8 +1550,8 @@ update_cores() {
   [[ -x "$XRAY_BIN" ]] && cp "$XRAY_BIN" "$b/xray"
   [[ -x "$SINGBOX_BIN" ]] && cp "$SINGBOX_BIN" "$b/sing-box"
   [[ -x "$SUDOKU_BIN" ]] && cp "$SUDOKU_BIN" "$b/sudoku"
-  rm -f "$XRAY_BIN" "$SINGBOX_BIN" "$SUDOKU_BIN"
-  if apply_all; then ok "核心已更新"; else
+  # 不先删旧二进制：下载校验在临时文件完成，成功才替换，失败服务不停
+  if PM_FORCE_INSTALL=1 apply_all; then ok "核心已更新"; else
     warn "更新失败，回滚旧核心"
     [[ -f "$b/xray" ]] && install -m 755 "$b/xray" "$XRAY_BIN"
     [[ -f "$b/sing-box" ]] && install -m 755 "$b/sing-box" "$SINGBOX_BIN"
@@ -1542,6 +1571,14 @@ uninstall_all() {
   systemctl disable --now wg-quick@pm-wg0 proxy-menu-sshd proxy-menu-cert.timer \
     proxy-menu-firewall >/dev/null 2>&1 || true
   nft delete table inet proxy_menu 2>/dev/null || true
+  if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+    for pr in $(jq -r '.protocols[] | "\(.port)/\(if .net=="udp" then "udp" else "tcp" end)"' "$PM_STATE" 2>/dev/null); do
+      ufw delete allow "$pr" >/dev/null 2>&1 || true
+    done
+    local sp; sp="$(state_get '.sub_port')"
+    [[ -n "$sp" ]] && ufw delete allow "$sp/tcp" >/dev/null 2>&1 || true
+  fi
+  id pmssh >/dev/null 2>&1 && userdel -r pmssh >/dev/null 2>&1 || true
   rm -f "$PM_SYSTEMD_DIR"/proxy-menu-*.service "$PM_SYSTEMD_DIR"/proxy-menu-*.timer
   rm -f "$XRAY_BIN" "$SINGBOX_BIN" "$SUDOKU_BIN" "$PM_WG_CONF"
   systemctl daemon-reload 2>/dev/null || true
