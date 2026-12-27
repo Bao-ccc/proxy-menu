@@ -47,6 +47,9 @@ curl -fsSL https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main/proxy-menu.
 - **MASQUE**：sing-box 1.15 的 masque-server 端点（CONNECT-IP/HTTP3），
   客户端片段在节点输出里。切稳定线 1.14.x 时此项不可用。
 - 目标系统 Debian 12/13，amd64/arm64。核心官方发布版 + GitHub 摘要校验。
+- **内存建议**：只装少数协议 512MB 够用；17 个全装建议 1GB 起
+  （实测全装常驻约 200MB，含系统约 470MB）。256MB 机器只建议装
+  1-2 个轻量协议（Shadowsocks/Snell/SOCKS），全装会 OOM，不是脚本问题。
 
 ## 用法
 
