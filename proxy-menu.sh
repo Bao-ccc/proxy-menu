@@ -423,9 +423,6 @@ apply_firewall() {
   if [[ -n "$hop" && "${PM_NO_SYSTEMD:-0}" != "1" ]]; then
     local hyport; hyport="$(proto_get hysteria2 port)"
     nft delete table inet proxy_menu_hop 2>/dev/null || true
-  nft delete table inet proxy_menu_relay 2>/dev/null || true
-  systemctl disable proxy-menu-relay >/dev/null 2>&1 || true
-  rm -f /etc/sysctl.d/99-proxy-menu-forward.conf
     nft add table inet proxy_menu_hop
     nft add chain inet proxy_menu_hop prerouting '{ type nat hook prerouting priority -100; }'
     nft add rule inet proxy_menu_hop prerouting udp dport "${hop/-/:}" redirect to ":$hyport"
@@ -456,9 +453,6 @@ EOF2
   fi
   if [[ -z "$hop" && "${PM_NO_SYSTEMD:-0}" != "1" ]]; then
     nft delete table inet proxy_menu_hop 2>/dev/null || true
-  nft delete table inet proxy_menu_relay 2>/dev/null || true
-  systemctl disable proxy-menu-relay >/dev/null 2>&1 || true
-  rm -f /etc/sysctl.d/99-proxy-menu-forward.conf
     systemctl disable proxy-menu-hop >/dev/null 2>&1 || true
     rm -f "$PM_HOME/hop.nft"
   fi
@@ -1860,20 +1854,29 @@ relay_setup() { # 端口转发中转：多台落地，换端口区分
   if [[ "$act" == "3" ]]; then : > "$file"
   elif [[ "$act" == "2" ]]; then
     local lp; lp="$(ask '删哪个本地端口？ ')"
-    grep -v "^$lp " "$file" > "$file.tmp" || true; mv "$file.tmp" "$file"
+    if [[ "$lp" =~ ^[0-9]+$ ]]; then lp=$((10#$lp)); grep -v "^$lp " "$file" > "$file.tmp" || true; mv "$file.tmp" "$file"
+    else err "端口无效"; return; fi
   else
     local lp rip rp proto
     lp="$(ask '本地端口（回车随机）： ')"; [[ -z "$lp" ]] && lp=$((RANDOM%55535+10000))
-    rip="$(ask '落地 IP： ')"; rp="$(ask '落地端口： ')"
+    rip="$(ask '落地 IP（仅 IPv4）： ')"; rp="$(ask '落地端口： ')"
     proto="$(ask '协议 tcp/udp/both [both] ')"; proto="${proto:-both}"
-    if ! [[ "$lp" =~ ^[0-9]+$ && "$rp" =~ ^[0-9]+$ ]] || (( lp<1 || lp>65535 || rp<1 || rp>65535 )); then
-      err "端口无效，未添加"; return
+    if ! [[ "$lp" =~ ^[0-9]+$ && "$rp" =~ ^[0-9]+$ ]]; then err "端口无效，未添加"; return; fi
+    lp=$((10#$lp)); rp=$((10#$rp))
+    if (( lp<1 || lp>65535 || rp<1 || rp>65535 )); then err "端口无效，未添加"; return; fi
+    if ! [[ "$rip" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || (( BASH_REMATCH[1]>255 || BASH_REMATCH[2]>255 || BASH_REMATCH[3]>255 || BASH_REMATCH[4]>255 )); then
+      err "落地 IP 无效，未添加"; return
     fi
-    if ! [[ "$rip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then err "落地 IP 无效，未添加"; return; fi
-    [[ "$proto" == "tcp" || "$proto" == "udp" || "$proto" == "both" ]] || proto="both"
+    if [[ "$proto" != "tcp" && "$proto" != "udp" && "$proto" != "both" ]]; then err "协议无效（tcp/udp/both），未添加"; return; fi
     if grep -q "^$lp " "$file"; then err "本地端口 $lp 已有中转，未添加"; return; fi
     local rname; rname="$(ask '中转名称（备注，可空）： ')"
     echo "$lp $rip $rp $proto ${rname:-未命名}" >> "$file"
+  fi
+  if [[ ! -s "$file" ]]; then
+    nft delete table inet proxy_menu_relay 2>/dev/null || true
+    systemctl disable proxy-menu-relay >/dev/null 2>&1 || true
+    rm -f /etc/sysctl.d/99-proxy-menu-forward.conf "$PM_HOME/relay.nft"
+    ok "中转已清空"; return
   fi
   # 生成 nft 转发规则并持久化
   {
@@ -1893,7 +1896,7 @@ relay_setup() { # 端口转发中转：多台落地，换端口区分
   sysctl -w net.ipv4.ip_forward=1 >/dev/null
   echo "net.ipv4.ip_forward=1" > /etc/sysctl.d/99-proxy-menu-forward.conf
   nft delete table inet proxy_menu_relay 2>/dev/null || true
-  nft -f "$PM_HOME/relay.nft" && ok "中转已生效"
+  if nft -f "$PM_HOME/relay.nft"; then ok "中转已生效"; else err "nft 加载失败，中转未生效，请检查落地 IP/端口"; return; fi
   cat > "$PM_SYSTEMD_DIR/proxy-menu-relay.service" <<EOF2
 [Unit]
 Description=proxy-menu relay
@@ -1915,7 +1918,7 @@ menu() {
     show_header
     echo
     local cols; cols="$(tput cols 2>/dev/null || echo 80)"
-    if [[ "$cols" -ge 64 ]]; then
+    if [[ "$cols" -ge 65 ]]; then
       cat <<MENU
 ${c_cyn}┌──────────────────────────────────────────────────────────────┐${c_off}
 ${c_cyn}│${c_off}        🚀 PROXY-MENU · 节点及协议管理面板         ${c_cyn}│${c_off}
@@ -1969,19 +1972,21 @@ MENU
     fi
     local choice; read -r -p '选择 [ 0 - 30 / all ]: ' choice || exit 0
     choice="${choice//,/ }"
-    if [[ "$choice" == "all" || "$choice" == "a" || "$choice" == "全部" ]]; then
+    if [[ "${choice,,}" == "all" || "${choice,,}" == "a" || "$choice" == "全部" ]]; then
       local mem; mem="$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)"
       if (( mem < 900 )); then
-        warn "内存 ${mem}MB，全装 17 个建议 1GB 起，可能 OOM"
+        warn "内存 ${mem}MB，全装 17 个建议 900MB 起，可能 OOM"
         [[ "$(ask '仍要全装？[y/N] ')" =~ ^[Yy]$ ]] || continue
       fi
       choice="1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17"
     fi
-    local -a picks=($choice)
+    local -a picks; read -ra picks <<<"$choice"
     if (( ${#picks[@]} > 1 )); then
       local valid=1 seen=" " dedup=""
       for one in "${picks[@]}"; do
-        if ! [[ "$one" =~ ^[0-9]+$ ]] || (( one < 1 || one > 17 )); then valid=0; break; fi
+        if ! [[ "$one" =~ ^[0-9]+$ ]]; then valid=0; break; fi
+        one=$((10#$one))
+        if (( one < 1 || one > 17 )); then valid=0; break; fi
         [[ "$seen" == *" $one "* ]] || { dedup="$dedup $one"; seen="$seen$one "; }
       done
       if (( ! valid )); then warn "多选只能选 1-17 的协议，管理项请单独选"; continue; fi
@@ -1989,6 +1994,7 @@ MENU
     fi
     local one
     for one in $choice; do
+    [[ "$one" =~ ^[0-9]+$ ]] && one=$((10#$one))
     case "$one" in
       1) add_vless vision ;; 2) add_vless xhttp ;;
       3) add_vmess ;; 4) add_tls_proto trojan Trojan tcp ;;
@@ -2013,7 +2019,7 @@ MENU
       local missing=""
       for one in $choice; do proto_exists "${keys[$one]}" || missing="$missing $one"; done
       echo; ok "批量安装完成"; show_nodes
-      [[ -n "$missing" ]] && warn "没装上：$missing（15 Naive 需要真证书域名）"
+      [[ -n "$missing" ]] && warn "没装上：$missing"
       pause_menu
     fi
   done
