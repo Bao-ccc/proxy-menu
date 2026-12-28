@@ -1920,7 +1920,7 @@ ${c_yel}-- 管理 --${c_off}
  28) BBR 调优      29) fail2ban
  30) 中转转发
 
-  0) 退出
+  0) 退出   多选：编号空格隔开，如 1 11 16；all=一键全装
 MENU
     else
       cat <<'MENU'
@@ -1944,11 +1944,15 @@ ${c_yel}-- 管理 --${c_off}
  28) BBR 调优               29) fail2ban（SSH 防护）
  30) 中转转发（多落地）
 
-  0) 退出
+  0) 退出   多选：编号空格隔开，如 1 11 16；all=一键全装 17 个协议
 MENU
     fi
     local choice; read -r -p '选择：' choice || exit 0
-    case "$choice" in
+    choice="${choice//,/ }"
+    [[ "$choice" == "all" || "$choice" == "a" || "$choice" == "全部" ]] && choice="1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17"
+    local one
+    for one in $choice; do
+    case "$one" in
       1) add_vless vision ;; 2) add_vless xhttp ;;
       3) add_vmess ;; 4) add_tls_proto trojan Trojan tcp ;;
       5) add_shadowsocks ;; 6) add_auth_proto socks ;;
@@ -1963,8 +1967,9 @@ MENU
       26) setup_subscription; pause_menu ;; 27) show_status; pause_menu ;;
       28) system_tuning; pause_menu ;; 29) fail2ban_setup; pause_menu ;; 30) relay_setup; pause_menu ;;
       0) exit 0 ;;
-      *) warn "选择无效" ;;
+      *) warn "选择无效：$one" ;;
     esac
+    done
   done
 }
 
