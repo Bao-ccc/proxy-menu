@@ -111,3 +111,13 @@ wget -qO proxy-menu.sh https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main
 - 试装中已修复：acme.sh 拒绝 ec-256（改 ec-384）、核心二进制隔离到
   /etc/proxy-menu/bin（避免与 x-ui 的 xray 撞名）、ufw 多端口放行、
   无 IPv6 机器的 WireGuard 配置。
+
+
+## 菜单速览
+
+- 输入 `rec`：推荐三件套（VLESS-REALITY + Hysteria2 + AnyTLS），新手从这里开始
+- 输入 `all`：一键全装 17 个；输入多个编号（如 `1 11 16`）：多选安装
+- 18 看节点链接 · 26 订阅地址 · 27 状态检查 · 28 BBR 调优 · 29 fail2ban
+- 30 中转转发（端口转发到落地机）· 31 更新脚本 · 32 看日志
+- 非交互：`PM_INSTALL="1 11 16" bash proxy-menu.sh` 直接装完
+- 节点名带机器名；WireGuard/SSH 不在订阅内，去 18 看配置

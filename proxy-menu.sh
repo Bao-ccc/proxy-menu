@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.1.0"
+SCRIPT_VERSION="0.2.0"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -320,7 +320,7 @@ issue_cert() { # issue_cert <域名> <http|cf>
     --fullchain-file "$PM_CERT_DIR/fullchain.pem" \
     --key-file "$PM_CERT_DIR/privkey.pem" \
     --reloadcmd "$(cert_reload_cmd)" >/dev/null \
-    || { err "证书安装失败"; return 1; }
+    || { err "证书安装失败。排查：1) 域名 A 记录是否指向本机公网 IP 2) 云安全组是否放行 TCP 80 3) Cloudflare 是否关了代理（灰云）"; return 1; }
   chmod 600 "$PM_CERT_DIR/privkey.pem"
   state_set_str '.domain' "$domain"
   state_set_str '.cert_mode' "acme-$mode"
@@ -1163,6 +1163,18 @@ node_host() { # TLS 协议优先域名（与证书一致），其余公网 IPv4
 }
 insecure_flag() { [[ "$(state_get '.cert_insecure')" == "true" ]] && printf '1' || printf '0'; }
 
+self_check() {
+  echo "装完自测（服务端监听）："
+  local k port
+  for k in $(installed_keys); do
+    port="$(proto_get "$k" port)"
+    if ss -tuln 2>/dev/null | grep -qE "[:.]$port[[:space:]]"; then
+      printf '  ✓ %s %s\n' "${PROTO_NAMES[$k]:-$k}" "$port"
+    else
+      printf '  %s✗ %s %s 未监听，去菜单 32 看日志%s\n' "$c_red" "${PROTO_NAMES[$k]:-$k}" "$port" "$c_off"
+    fi
+  done
+}
 print_ports_list() {
   echo "云安全组放行清单（复制对照）："
   local k
@@ -1651,7 +1663,7 @@ pick_installed() { # 输出选中的协议键
 remove_proto() {
   local k; k="$(pick_installed)" || return 1
   [[ "$(ask "确认删除 ${PROTO_NAMES[$k]:-$k}？[y/N] ")" =~ ^[Yy]$ ]] || return 0
-  proto_del "$k"; apply_all && ok "已删除 ${PROTO_NAMES[$k]:-$k}"
+  cp "$PM_STATE" "$PM_HOME/state-before-delete.json"; proto_del "$k"; apply_all && ok "已删除 ${PROTO_NAMES[$k]:-$k}（旧链接失效，订阅已刷新；误删可恢复 state-before-delete.json）"
 }
 change_port() {
   local k net port; k="$(pick_installed)" || return 1
@@ -2084,7 +2096,7 @@ MENU
       for one in $choice; do proto_exists "${keys[$one]}" || missing="$missing $one"; done
       echo; ok "批量安装完成"; show_nodes
       [[ -n "$missing" ]] && warn "没装上：$missing"
-      echo "下一步：18 看节点链接 · 26 开订阅地址"; print_ports_list
+      self_check; echo "下一步：18 看节点链接 · 26 开订阅地址"; print_ports_list
       pause_menu
     fi
   done
