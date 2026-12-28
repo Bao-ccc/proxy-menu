@@ -1832,6 +1832,8 @@ net.ipv4.tcp_slow_start_after_idle=0
 net.core.somaxconn=4096
 net.ipv4.ip_local_port_range=16384 65535
 net.ipv4.udp_rmem_min=8192
+net.ipv4.udp_wmem_min=8192
+net.core.netdev_max_backlog=5000
 net.ipv4.tcp_max_syn_backlog=4096
 net.ipv4.tcp_tw_reuse=1
 EOF
