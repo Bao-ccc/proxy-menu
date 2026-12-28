@@ -1531,7 +1531,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 handler = Handler
 httpd = http.server.ThreadingHTTPServer(("0.0.0.0", port), handler)
-if os.path.exists(cert) and os.path.exists(key):
+if len(sys.argv) > 3 and sys.argv[3] == "1" and os.path.exists(cert) and os.path.exists(key):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(cert, key)
     httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
@@ -1542,7 +1542,7 @@ PYEOF
 Description=proxy-menu subscription
 After=network.target
 [Service]
-ExecStart=/usr/bin/python3 $PM_HOME/sub_server.py $port $PM_HOME/sub
+ExecStart=/usr/bin/python3 $PM_HOME/sub_server.py $port $PM_HOME/sub $(sub_https_ready && echo 1 || echo 0)
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true
@@ -1690,6 +1690,31 @@ backup_all() {
   tar -czf "$f" -C / "${PM_HOME#/}" 2>/dev/null && chmod 600 "$f" \
     || { err "备份失败"; return 1; }
   ok "备份完成：$f（含密钥和证书，请存到安全处，不要放共享/云盘明文）"
+}
+restore_backup() {
+  local files=(/root/proxy-menu-backup-*.tar.gz)
+  [[ -e "${files[0]}" ]] || { err "没找到 /root/proxy-menu-backup-*.tar.gz"; return 1; }
+  local i=1 f
+  for f in "${files[@]}"; do echo "  $i) $f"; i=$((i+1)); done
+  local n; n="$(ask '恢复哪个编号？ ')"
+  [[ "$n" =~ ^[0-9]+$ ]] && (( 10#$n>=1 && 10#$n<=${#files[@]} )) || { err "编号无效"; return 1; }
+  f="${files[$((10#$n-1))]}"
+  tar -tzf "$f" 2>/dev/null | grep -q 'etc/proxy-menu/state.json' || { err "备份包不含 state.json，拒绝恢复"; return 1; }
+  [[ "$(ask "确认恢复 $f（覆盖当前配置）？[y/N] ")" =~ ^[Yy]$ ]] || return 0
+  tar -xzf "$f" -C / && apply_all && ok "已恢复并生效"
+}
+backup_menu() {
+  local a; a="$(ask '1) 备份 2) 恢复 [1] ')"; a="${a:-1}"
+  if [[ "$a" == "2" ]]; then restore_backup; else backup_all; fi
+}
+self_update() {
+  [[ "$(ask '从 GitHub 拉最新版脚本并重启菜单？[y/N] ')" =~ ^[Yy]$ ]] || return 0
+  local tmp; tmp="$(mktemp)"
+  curl -fsSL https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main/proxy-menu.sh -o "$tmp" \
+    && bash -n "$tmp" || { err "下载或校验失败，未更新"; rm -f "$tmp"; return 1; }
+  cp "$tmp" ./proxy-menu.sh; rm -f "$tmp"
+  ok "已更新，重启菜单"
+  exec bash ./proxy-menu.sh
 }
 uninstall_all() {
   [[ "$(ask '确认卸载 proxy-menu（服务、核心、防火墙规则）？[y/N] ')" =~ ^[Yy]$ ]] || return 0
@@ -1938,12 +1963,12 @@ ${c_cyn}│${c_off}        🚀 PROXY-MENU · 节点及协议管理面板       
 ${c_cyn}└──────────────────────────────────────────────────────────────┘${c_off}
 
 ${c_grn}┌─[ 📦 添加协议 / Protocols ]──────────────────────────────────┐${c_off}
-${c_grn}│${c_off} ${c_yel}[01]${c_off} VLESS-Vision   ${c_yel}[02]${c_off} VLESS-XHTTP    ${c_yel}[03]${c_off} VMess           ${c_grn}│${c_off}
-${c_grn}│${c_off} ${c_yel}[04]${c_off} Trojan         ${c_yel}[05]${c_off} Shadowsocks    ${c_yel}[06]${c_off} SOCKS           ${c_grn}│${c_off}
-${c_grn}│${c_off} ${c_yel}[07]${c_off} HTTP           ${c_yel}[08]${c_off} SSH            ${c_yel}[09]${c_off} ShadowTLS       ${c_grn}│${c_off}
-${c_grn}│${c_off} ${c_yel}[10]${c_off} AnyTLS         ${c_yel}[11]${c_off} Hysteria2      ${c_yel}[12]${c_off} TUIC            ${c_grn}│${c_off}
-${c_grn}│${c_off} ${c_yel}[13]${c_off} Snell          ${c_yel}[14]${c_off} MASQUE         ${c_yel}[15]${c_off} Naive           ${c_grn}│${c_off}
-${c_grn}│${c_off} ${c_yel}[16]${c_off} Sudoku v2      ${c_yel}[17]${c_off} WireGuard                           ${c_grn}│${c_off}
+${c_grn}│${c_off} ${c_yel}[01]${c_off} $(proto_exists vless_vision && printf '%s' "$c_grn")VLESS-Vision${c_off}   ${c_yel}[02]${c_off} $(proto_exists vless_xhttp && printf '%s' "$c_grn")VLESS-XHTTP${c_off}    ${c_yel}[03]${c_off} $(proto_exists vmess && printf '%s' "$c_grn")VMess${c_off}           ${c_grn}│${c_off}
+${c_grn}│${c_off} ${c_yel}[04]${c_off} $(proto_exists trojan && printf '%s' "$c_grn")Trojan${c_off}         ${c_yel}[05]${c_off} $(proto_exists shadowsocks && printf '%s' "$c_grn")Shadowsocks${c_off}    ${c_yel}[06]${c_off} $(proto_exists socks && printf '%s' "$c_grn")SOCKS${c_off}           ${c_grn}│${c_off}
+${c_grn}│${c_off} ${c_yel}[07]${c_off} $(proto_exists http && printf '%s' "$c_grn")HTTP${c_off}           ${c_yel}[08]${c_off} $(proto_exists ssh && printf '%s' "$c_grn")SSH${c_off}            ${c_yel}[09]${c_off} $(proto_exists shadowtls && printf '%s' "$c_grn")ShadowTLS${c_off}       ${c_grn}│${c_off}
+${c_grn}│${c_off} ${c_yel}[10]${c_off} $(proto_exists anytls && printf '%s' "$c_grn")AnyTLS${c_off}         ${c_yel}[11]${c_off} $(proto_exists hysteria2 && printf '%s' "$c_grn")Hysteria2${c_off}      ${c_yel}[12]${c_off} $(proto_exists tuic && printf '%s' "$c_grn")TUIC${c_off}            ${c_grn}│${c_off}
+${c_grn}│${c_off} ${c_yel}[13]${c_off} $(proto_exists snell && printf '%s' "$c_grn")Snell${c_off}          ${c_yel}[14]${c_off} $(proto_exists masque && printf '%s' "$c_grn")MASQUE${c_off}         ${c_yel}[15]${c_off} $(proto_exists naive && printf '%s' "$c_grn")Naive${c_off}           ${c_grn}│${c_off}
+${c_grn}│${c_off} ${c_yel}[16]${c_off} $(proto_exists sudoku && printf '%s' "$c_grn")Sudoku v2${c_off}      ${c_yel}[17]${c_off} $(proto_exists wireguard && printf '%s' "$c_grn")WireGuard${c_off}                           ${c_grn}│${c_off}
 ${c_grn}└──────────────────────────────────────────────────────────────┘${c_off}
 
 ${c_cyn}┌─[ ⚙️ 管理选项 / Management ]─────────────────────────────────┐${c_off}
@@ -1951,7 +1976,7 @@ ${c_cyn}│${c_off} ${c_yel}[18]${c_off} 查看节点       ${c_yel}[19]${c_off}
 ${c_cyn}│${c_off} ${c_yel}[21]${c_off} 改端口         ${c_yel}[22]${c_off} 换伪装目标     ${c_yel}[23]${c_off} 更新核心        ${c_cyn}│${c_off}
 ${c_cyn}│${c_off} ${c_yel}[24]${c_off} 备份配置       ${c_yel}[25]${c_off} 卸载           ${c_yel}[26]${c_off} 订阅地址        ${c_cyn}│${c_off}
 ${c_cyn}│${c_off} ${c_yel}[27]${c_off} 状态检查       ${c_yel}[28]${c_off} BBR 调优       ${c_yel}[29]${c_off} fail2ban        ${c_cyn}│${c_off}
-${c_cyn}│${c_off} ${c_yel}[30]${c_off} 中转转发                                                ${c_cyn}│${c_off}
+${c_cyn}│${c_off} ${c_yel}[30]${c_off} 中转转发       ${c_yel}[31]${c_off} 更新脚本                            ${c_cyn}│${c_off}
 ${c_cyn}└──────────────────────────────────────────────────────────────┘${c_off}
 
 ${c_yel}┌─[ 💡 操作说明 / Instructions ]───────────────────────────────┐${c_off}
@@ -1983,7 +2008,7 @@ ${c_yel}-- 管理 --${c_off}
   0) 退出   多选：编号空格隔开，如 1 11 16；all=一键全装 · rec=推荐三件套
 MENU
     fi
-    local choice; read -r -p '选择 [ 0 - 30 / all ]: ' choice || exit 0
+    local choice; read -r -p '选择 [ 0 - 31 / all ]: ' choice || exit 0
     choice="${choice//,/ }"
     if [[ "${choice,,}" == "rec" || "$choice" == "推荐" ]]; then choice="1 11 10"; fi
     if [[ "${choice,,}" == "all" || "${choice,,}" == "a" || "$choice" == "全部" ]]; then
@@ -2021,9 +2046,9 @@ MENU
       15) add_naive ;; 16) add_sudoku ;; 17) add_wireguard ;;
       18) show_nodes_pick; pause_menu ;; 19) show_mihomo; pause_menu ;;
       20) remove_proto ;; 21) change_port ;; 22) change_target ;;
-      23) update_cores ;; 24) backup_all ;; 25) uninstall_all ;;
+      23) update_cores ;; 24) backup_menu ;; 25) uninstall_all ;;
       26) setup_subscription; pause_menu ;; 27) show_status; pause_menu ;;
-      28) system_tuning; pause_menu ;; 29) fail2ban_setup; pause_menu ;; 30) relay_setup; pause_menu ;;
+      28) system_tuning; pause_menu ;; 29) fail2ban_setup; pause_menu ;; 30) relay_setup; pause_menu ;; 31) self_update ;;
       0) exit 0 ;;
       *) warn "选择无效：$one" ;;
     esac
