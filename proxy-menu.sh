@@ -1163,6 +1163,14 @@ node_host() { # TLS 协议优先域名（与证书一致），其余公网 IPv4
 }
 insecure_flag() { [[ "$(state_get '.cert_insecure')" == "true" ]] && printf '1' || printf '0'; }
 
+print_ports_list() {
+  echo "云安全组放行清单（复制对照）："
+  local k
+  for k in $(installed_keys); do
+    printf '  %s %s/%s\n' "${PROTO_NAMES[$k]:-$k}" "$(proto_get "$k" net)" "$(proto_get "$k" port)"
+  done
+  local sp; sp="$(state_get '.sub_port')"; [[ -n "$sp" ]] && echo "  订阅 tcp/$sp"
+}
 show_nodes() {
   local host v4 v6 ins; host="$(node_host)"; v4="$(state_get '.public_ipv4')"
   v6="$(state_get '.public_ipv6')"; ins="$(insecure_flag)"
@@ -1276,6 +1284,8 @@ EOF
   fi
 
   echo "======================================================"
+  local mn; mn="$(state_get '.machine_name')"; [[ -n "$mn" ]] || mn="$(hostname -s 2>/dev/null || echo PM)"
+  links=("${links[@]//#PM-/#$mn-}")
   if command -v qrencode >/dev/null && [[ -t 0 && ${#links[@]} -gt 0 ]]; then
     [[ "$(ask '显示节点二维码？[y/N] ')" =~ ^[Yy]$ ]] || return 0
     for l in "${links[@]}"; do echo "$l"; qrencode -t ANSIUTF8 "$l"; done
@@ -1562,6 +1572,7 @@ EOF
   [[ "$scheme" == "http" ]] && warn "无域名证书，订阅走明文 HTTP，全部节点密钥明文过网！建议绑域名走 HTTPS"
   ok "订阅地址（请勿外传，含全部节点密钥）："
   echo "$scheme://$host:$port/$token.txt"
+  info "WireGuard/SSH 不在订阅内，去菜单 18 看配置"
   info "改动协议后重新运行菜单 26 或 bash proxy-menu.sh sub 刷新订阅内容，地址不变"
 }
 
@@ -1604,7 +1615,7 @@ show_status() {
       if ss -tuln 2>/dev/null | grep -qE "[:.]$port[[:space:]]"; then
         listen="监听中"
       else
-        listen="未监听!"
+        listen="${c_red}未监听!${c_off}"
       fi
     fi
     printf '  %-24s %s/%s  %s\n' "${PROTO_NAMES[$k]:-$k}" "$net" "$port" "$listen"
@@ -1704,17 +1715,29 @@ restore_backup() {
   tar -xzf "$f" -C / && apply_all && ok "已恢复并生效"
 }
 backup_menu() {
+  if [[ -z "$(installed_keys)" && -z "$(state_get '.domain')" && -t 0 ]]; then
+    info "首次使用推荐顺序：先配域名证书（Trojan/Naive/AnyTLS 需要）→ 装协议（新手输 rec）→ 菜单 26 开订阅"
+  fi
   local a; a="$(ask '1) 备份 2) 恢复 [1] ')"; a="${a:-1}"
   if [[ "$a" == "2" ]]; then restore_backup; else backup_all; fi
 }
 self_update() {
-  [[ "$(ask '从 GitHub 拉最新版脚本并重启菜单？[y/N] ')" =~ ^[Yy]$ ]] || return 0
+  [[ "$(ask "当前 v$SCRIPT_VERSION，从 GitHub 拉最新版脚本并重启菜单？[y/N] ")" =~ ^[Yy]$ ]] || return 0
   local tmp; tmp="$(mktemp)"
   curl -fsSL https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main/proxy-menu.sh -o "$tmp" \
     && bash -n "$tmp" || { err "下载或校验失败，未更新"; rm -f "$tmp"; return 1; }
   cp "$tmp" ./proxy-menu.sh; rm -f "$tmp"
   ok "已更新，重启菜单"
   exec bash ./proxy-menu.sh
+}
+show_logs() {
+  local svcs=(singbox xray sudoku decoy sub sshd) i=1 x
+  for x in "${svcs[@]}"; do echo "  $i) proxy-menu-$x"; i=$((i+1)); done
+  echo "  $i) wg-quick@pm-wg0"
+  local n; n="$(ask '看哪个日志编号？ ')"
+  [[ "$n" =~ ^[0-9]+$ ]] || return
+  if (( 10#$n>=1 && 10#$n<=${#svcs[@]} )); then journalctl -u "proxy-menu-${svcs[$((10#$n-1))]}" -n 50 --no-pager
+  elif (( 10#$n==${#svcs[@]}+1 )); then journalctl -u wg-quick@pm-wg0 -n 50 --no-pager; fi
 }
 uninstall_all() {
   [[ "$(ask '确认卸载 proxy-menu（服务、核心、防火墙规则）？[y/N] ')" =~ ^[Yy]$ ]] || return 0
@@ -1976,7 +1999,7 @@ ${c_cyn}│${c_off} ${c_yel}[18]${c_off} 查看节点       ${c_yel}[19]${c_off}
 ${c_cyn}│${c_off} ${c_yel}[21]${c_off} 改端口         ${c_yel}[22]${c_off} 换伪装目标     ${c_yel}[23]${c_off} 更新核心        ${c_cyn}│${c_off}
 ${c_cyn}│${c_off} ${c_yel}[24]${c_off} 备份配置       ${c_yel}[25]${c_off} 卸载           ${c_yel}[26]${c_off} 订阅地址        ${c_cyn}│${c_off}
 ${c_cyn}│${c_off} ${c_yel}[27]${c_off} 状态检查       ${c_yel}[28]${c_off} BBR 调优       ${c_yel}[29]${c_off} fail2ban        ${c_cyn}│${c_off}
-${c_cyn}│${c_off} ${c_yel}[30]${c_off} 中转转发       ${c_yel}[31]${c_off} 更新脚本                            ${c_cyn}│${c_off}
+${c_cyn}│${c_off} ${c_yel}[30]${c_off} 中转转发       ${c_yel}[31]${c_off} 更新脚本       ${c_yel}[32]${c_off} 看日志          ${c_cyn}│${c_off}
 ${c_cyn}└──────────────────────────────────────────────────────────────┘${c_off}
 
 ${c_yel}┌─[ 💡 操作说明 / Instructions ]───────────────────────────────┐${c_off}
@@ -2008,7 +2031,7 @@ ${c_yel}-- 管理 --${c_off}
   0) 退出   多选：编号空格隔开，如 1 11 16；all=一键全装 · rec=推荐三件套
 MENU
     fi
-    local choice; read -r -p '选择 [ 0 - 31 / all ]: ' choice || exit 0
+    local choice; read -r -p '选择 [ 0 - 32 / all ]: ' choice || exit 0
     choice="${choice//,/ }"
     if [[ "${choice,,}" == "rec" || "$choice" == "推荐" ]]; then choice="1 11 10"; fi
     if [[ "${choice,,}" == "all" || "${choice,,}" == "a" || "$choice" == "全部" ]]; then
@@ -2048,7 +2071,7 @@ MENU
       20) remove_proto ;; 21) change_port ;; 22) change_target ;;
       23) update_cores ;; 24) backup_menu ;; 25) uninstall_all ;;
       26) setup_subscription; pause_menu ;; 27) show_status; pause_menu ;;
-      28) system_tuning; pause_menu ;; 29) fail2ban_setup; pause_menu ;; 30) relay_setup; pause_menu ;; 31) self_update ;;
+      28) system_tuning; pause_menu ;; 29) fail2ban_setup; pause_menu ;; 30) relay_setup; pause_menu ;; 31) self_update ;; 32) show_logs; pause_menu ;;
       0) exit 0 ;;
       *) warn "选择无效：$one" ;;
     esac
@@ -2061,7 +2084,7 @@ MENU
       for one in $choice; do proto_exists "${keys[$one]}" || missing="$missing $one"; done
       echo; ok "批量安装完成"; show_nodes
       [[ -n "$missing" ]] && warn "没装上：$missing"
-      echo "下一步：18 看节点链接 · 26 开订阅地址 · 云安全组放行上面各协议端口（TCP/UDP 分开）"
+      echo "下一步：18 看节点链接 · 26 开订阅地址"; print_ports_list
       pause_menu
     fi
   done
@@ -2077,7 +2100,14 @@ init_env() {
 
 main() {
   case "${1:-menu}" in
-    menu) init_env; menu ;;
+    menu) init_env
+      if [[ -n "${PM_INSTALL:-}" ]]; then
+        printf '%s
+
+
+0
+' "$PM_INSTALL" | menu
+      else menu; fi ;;
     nodes) state_init; show_nodes ;;
     apply) init_env; apply_all ;;
     mihomo) state_init; show_mihomo ;;
