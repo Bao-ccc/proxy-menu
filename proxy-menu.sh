@@ -423,6 +423,9 @@ apply_firewall() {
   if [[ -n "$hop" && "${PM_NO_SYSTEMD:-0}" != "1" ]]; then
     local hyport; hyport="$(proto_get hysteria2 port)"
     nft delete table inet proxy_menu_hop 2>/dev/null || true
+  nft delete table inet proxy_menu_relay 2>/dev/null || true
+  systemctl disable proxy-menu-relay >/dev/null 2>&1 || true
+  rm -f /etc/sysctl.d/99-proxy-menu-forward.conf
     nft add table inet proxy_menu_hop
     nft add chain inet proxy_menu_hop prerouting '{ type nat hook prerouting priority -100; }'
     nft add rule inet proxy_menu_hop prerouting udp dport "${hop/-/:}" redirect to ":$hyport"
@@ -453,6 +456,9 @@ EOF2
   fi
   if [[ -z "$hop" && "${PM_NO_SYSTEMD:-0}" != "1" ]]; then
     nft delete table inet proxy_menu_hop 2>/dev/null || true
+  nft delete table inet proxy_menu_relay 2>/dev/null || true
+  systemctl disable proxy-menu-relay >/dev/null 2>&1 || true
+  rm -f /etc/sysctl.d/99-proxy-menu-forward.conf
     systemctl disable proxy-menu-hop >/dev/null 2>&1 || true
     rm -f "$PM_HOME/hop.nft"
   fi
@@ -959,7 +965,7 @@ add_vless() { # add_vless vision|xhttp
     '{net:"tcp",port:$port,uuid:$uuid,private_key:$priv,public_key:$pub,
       short_id:$sid,target:$target,path:$path}')"
   proto_set "$key" "$obj"
-  apply_all && { ok "$name 已安装"; show_nodes; }
+  apply_all && { ok "$name 已安装"; [[ -n "${PM_BATCH:-}" ]] || show_nodes; }
 }
 add_tls_proto() { # add_tls_proto <键> <名称> <tcp|udp>
   local key="$1" name="$2" net="$3"
@@ -1001,7 +1007,7 @@ add_tls_proto() { # add_tls_proto <键> <名称> <tcp|udp>
     proto_set "$key" "$(jq -n --arg net "$net" --argjson port "$port" \
       --arg pw "$(rand_pass)" '{net:$net,port:$port,password:$pw}')"
   fi
-  apply_all && { ok "$name 已安装"; show_nodes; }
+  apply_all && { ok "$name 已安装"; [[ -n "${PM_BATCH:-}" ]] || show_nodes; }
 }
 add_shadowsocks() {
   already shadowsocks "Shadowsocks" && return 0
@@ -1009,7 +1015,7 @@ add_shadowsocks() {
   proto_set shadowsocks "$(jq -n --argjson port "$port" \
     --arg pw "$(openssl rand -base64 16)" \
     '{net:"both",port:$port,method:"2022-blake3-aes-128-gcm",password:$pw}')"
-  apply_all && { ok "Shadowsocks 已安装"; show_nodes; }
+  apply_all && { ok "Shadowsocks 已安装"; [[ -n "${PM_BATCH:-}" ]] || show_nodes; }
 }
 add_vmess() {
   already vmess "VMess" && return 0
@@ -1018,7 +1024,7 @@ add_vmess() {
   proto_set vmess "$(jq -n --argjson port "$port" \
     --arg uuid "$(cat /proc/sys/kernel/random/uuid)" --arg path "/$(rand_hex 4)" \
     '{net:"tcp",port:$port,uuid:$uuid,path:$path}')"
-  apply_all && { ok "VMess-WS-TLS 已安装"; show_nodes; }
+  apply_all && { ok "VMess-WS-TLS 已安装"; [[ -n "${PM_BATCH:-}" ]] || show_nodes; }
 }
 add_auth_proto() { # add_auth_proto <socks|http>
   local key="$1" name; name="$(tr 'a-z' 'A-Z' <<<"$key")"
@@ -1027,7 +1033,7 @@ add_auth_proto() { # add_auth_proto <socks|http>
   local port; port="$(ask_port tcp "$name")" || return 1
   proto_set "$key" "$(jq -n --argjson port "$port" --arg pw "$(rand_pass)" \
     '{net:"tcp",port:$port,username:"user",password:$pw}')"
-  apply_all && { ok "$name 已安装"; show_nodes; }
+  apply_all && { ok "$name 已安装"; [[ -n "${PM_BATCH:-}" ]] || show_nodes; }
 }
 add_tuic() {
   already tuic "TUIC" && return 0
@@ -1036,14 +1042,14 @@ add_tuic() {
   proto_set tuic "$(jq -n --argjson port "$port" \
     --arg uuid "$(cat /proc/sys/kernel/random/uuid)" --arg pw "$(rand_pass)" \
     '{net:"udp",port:$port,uuid:$uuid,password:$pw}')"
-  apply_all && { ok "TUIC 已安装"; show_nodes; }
+  apply_all && { ok "TUIC 已安装"; [[ -n "${PM_BATCH:-}" ]] || show_nodes; }
 }
 add_snell() {
   already snell "Snell" && return 0
   local port; port="$(ask_port tcp "Snell")" || return 1
   proto_set snell "$(jq -n --argjson port "$port" --arg psk "$(rand_pass)" \
     '{net:"tcp",port:$port,version:4,psk:$psk}')"
-  apply_all && { ok "Snell 已安装（sing-box 入站 v5，链接 version=4）"; show_nodes; }
+  apply_all && { ok "Snell 已安装（sing-box 入站 v5，链接 version=4）"; [[ -n "${PM_BATCH:-}" ]] || show_nodes; }
 }
 add_naive() {
   already naive "Naive" && return 0
@@ -1054,7 +1060,7 @@ add_naive() {
   local port; port="$(ask_port tcp "Naive")" || return 1
   proto_set naive "$(jq -n --argjson port "$port" --arg pw "$(rand_pass)" \
     '{net:"tcp",port:$port,username:"user",password:$pw}')"
-  apply_all && { ok "Naive 已安装（sing-box 原生入站）"; show_nodes; }
+  apply_all && { ok "Naive 已安装（sing-box 原生入站）"; [[ -n "${PM_BATCH:-}" ]] || show_nodes; }
 }
 add_shadowtls() {
   already shadowtls "ShadowTLS" && return 0
@@ -1068,7 +1074,7 @@ add_shadowtls() {
     --arg target "$target" \
     '{net:"tcp",port:$port,password:$pw,target:$target,inner_port:$inner,
       inner_method:"2022-blake3-aes-128-gcm",inner_password:$ipw}')"
-  apply_all && { ok "ShadowTLS v3 + Shadowsocks 内层已安装"; show_nodes; }
+  apply_all && { ok "ShadowTLS v3 + Shadowsocks 内层已安装"; [[ -n "${PM_BATCH:-}" ]] || show_nodes; }
 }
 add_ssh() {
   already ssh "SSH" && return 0
@@ -1084,7 +1090,7 @@ add_ssh() {
     ssh-keygen -t ed25519 -f "$PM_HOME/ssh_host_ed25519_key" -N '' -q
   proto_set ssh "$(jq -n --argjson port "$port" --arg pw "$pw" \
     '{net:"tcp",port:$port,username:"pmssh",password:$pw}')"
-  apply_all && { ok "SSH 代理已安装"; show_nodes; }
+  apply_all && { ok "SSH 代理已安装"; [[ -n "${PM_BATCH:-}" ]] || show_nodes; }
 }
 install_sudoku() { # Sudoku v2 = tsudoku（与 Rift/FlClash 的 v2 对齐）
   [[ "${PM_FORCE_INSTALL:-0}" != "1" && -x "$SUDOKU_BIN" ]] && "$SUDOKU_BIN" keygen >/dev/null 2>&1 && return 0
@@ -1123,7 +1129,7 @@ add_sudoku() {
     --arg spub "$spub" --arg upriv "$upriv" --arg cred "$cred" \
     '{net:"both",port:$port,server_private:$spriv,server_public:$spub,
       user_private:$upriv,credential:$cred}')"
-  apply_all && { ok "Sudoku v2 已安装（Rift/FlClash 可用，TCP+UDP 同端口）"; show_nodes; }
+  apply_all && { ok "Sudoku v2 已安装（Rift/FlClash 可用，TCP+UDP 同端口）"; [[ -n "${PM_BATCH:-}" ]] || show_nodes; }
 }
 
 add_masque() {
@@ -1132,7 +1138,7 @@ add_masque() {
   local port; port="$(ask_port udp "MASQUE(HTTP/3)")" || return 1
   proto_set masque "$(jq -n --argjson port "$port" --arg pw "$(rand_pass)" \
     '{net:"udp",port:$port,username:"user",password:$pw}')"
-  apply_all && { ok "MASQUE 已安装（sing-box 1.15 masque-server 端点）"; show_nodes; }
+  apply_all && { ok "MASQUE 已安装（sing-box 1.15 masque-server 端点）"; [[ -n "${PM_BATCH:-}" ]] || show_nodes; }
 }
 
 add_wireguard() {
@@ -1147,7 +1153,7 @@ add_wireguard() {
     --arg psk "$(wg genpsk)" \
     '{net:"udp",port:$port,server_private:$sp,server_public:$spu,
       client_private:$cp,client_public:$cpu,preshared:$psk}')"
-  apply_all && { ok "WireGuard 已安装"; show_nodes; }
+  apply_all && { ok "WireGuard 已安装"; [[ -n "${PM_BATCH:-}" ]] || show_nodes; }
 }
 
 # ---------- 节点输出 ----------
@@ -1688,6 +1694,9 @@ uninstall_all() {
     proxy-menu-firewall >/dev/null 2>&1 || true
   nft delete table inet proxy_menu 2>/dev/null || true
   nft delete table inet proxy_menu_hop 2>/dev/null || true
+  nft delete table inet proxy_menu_relay 2>/dev/null || true
+  systemctl disable proxy-menu-relay >/dev/null 2>&1 || true
+  rm -f /etc/sysctl.d/99-proxy-menu-forward.conf
   if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
     for pr in $(jq -r '.protocols[] | "\(.port)/\(if .net=="udp" then "udp" else "tcp" end)"' "$PM_STATE" 2>/dev/null); do
       ufw delete allow "$pr" >/dev/null 2>&1 || true
@@ -1855,6 +1864,12 @@ relay_setup() { # 端口转发中转：多台落地，换端口区分
     lp="$(ask '本地端口（回车随机）： ')"; [[ -z "$lp" ]] && lp=$((RANDOM%55535+10000))
     rip="$(ask '落地 IP： ')"; rp="$(ask '落地端口： ')"
     proto="$(ask '协议 tcp/udp/both [both] ')"; proto="${proto:-both}"
+    if ! [[ "$lp" =~ ^[0-9]+$ && "$rp" =~ ^[0-9]+$ ]] || (( lp<1 || lp>65535 || rp<1 || rp>65535 )); then
+      err "端口无效，未添加"; return
+    fi
+    if ! [[ "$rip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then err "落地 IP 无效，未添加"; return; fi
+    [[ "$proto" == "tcp" || "$proto" == "udp" || "$proto" == "both" ]] || proto="both"
+    if grep -q "^$lp " "$file"; then err "本地端口 $lp 已有中转，未添加"; return; fi
     local rname; rname="$(ask '中转名称（备注，可空）： ')"
     echo "$lp $rip $rp $proto ${rname:-未命名}" >> "$file"
   fi
@@ -1952,7 +1967,24 @@ MENU
     fi
     local choice; read -r -p '选择 [ 0 - 30 / all ]: ' choice || exit 0
     choice="${choice//,/ }"
-    [[ "$choice" == "all" || "$choice" == "a" || "$choice" == "全部" ]] && choice="1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17"
+    if [[ "$choice" == "all" || "$choice" == "a" || "$choice" == "全部" ]]; then
+      local mem; mem="$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)"
+      if (( mem < 900 )); then
+        warn "内存 ${mem}MB，全装 17 个建议 1GB 起，可能 OOM"
+        [[ "$(ask '仍要全装？[y/N] ')" =~ ^[Yy]$ ]] || continue
+      fi
+      choice="1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17"
+    fi
+    local -a picks=($choice)
+    if (( ${#picks[@]} > 1 )); then
+      local valid=1 seen=" " dedup=""
+      for one in "${picks[@]}"; do
+        if ! [[ "$one" =~ ^[0-9]+$ ]] || (( one < 1 || one > 17 )); then valid=0; break; fi
+        [[ "$seen" == *" $one "* ]] || { dedup="$dedup $one"; seen="$seen$one "; }
+      done
+      if (( ! valid )); then warn "多选只能选 1-17 的协议，管理项请单独选"; continue; fi
+      choice="$dedup"; PM_BATCH=1
+    fi
     local one
     for one in $choice; do
     case "$one" in
@@ -1973,6 +2005,15 @@ MENU
       *) warn "选择无效：$one" ;;
     esac
     done
+    if [[ -n "${PM_BATCH:-}" ]]; then
+      PM_BATCH=""
+      local keys=(x vless_vision vless_xhttp vmess trojan shadowsocks socks http ssh shadowtls anytls hysteria2 tuic snell masque naive sudoku wireguard)
+      local missing=""
+      for one in $choice; do proto_exists "${keys[$one]}" || missing="$missing $one"; done
+      echo; ok "批量安装完成"; show_nodes
+      [[ -n "$missing" ]] && warn "没装上：$missing（15 Naive 需要真证书域名）"
+      pause_menu
+    fi
   done
 }
 
