@@ -157,12 +157,13 @@ random_port() { # random_port <tcp|udp>
 }
 ask_port() { # ask_port <tcp|udp> <协议名> -> 输出端口
   local proto="$1" name="$2" input port
+  if [[ -n "${PM_AUTO:-}" ]]; then random_port "$proto"; return; fi
   while true; do
     input="$(ask "$name 端口（回车/r=随机 10000-65535，填数字=自定义）：")"
     if [[ -z "$input" || "$input" == "r" || "$input" == "R" ]]; then
       port="$(random_port "$proto")" || return 1
-    elif [[ "$input" =~ ^[0-9]{1,5}$ ]] && (( input >= 1 && input <= 65535 )); then
-      port="$input"
+    elif [[ "$input" =~ ^[0-9]{1,5}$ ]] && (( 10#$input >= 1 && 10#$input <= 65535 )); then
+      port=$((10#$input))
       if port_in_use "$proto" "$port"; then
         warn "$proto/$port 已被占用，换一个"; continue
       fi
@@ -196,6 +197,7 @@ target_warn() {
 }
 pick_target() { # pick_target <已用目标(可空)> -> 输出域名
   local exclude="${1:-}" input d ms best="" best_ms=999999
+  if [[ -n "${PM_AUTO:-}" ]]; then input=""; else
   input="$(ask '伪装目标域名（回车=候选池自动实测选最快的，填域名=用你的）：')"
   if [[ -n "$input" ]]; then
     target_warn "$input"
@@ -205,6 +207,7 @@ pick_target() { # pick_target <已用目标(可空)> -> 输出域名
       warn "$input 实测未通过（TLS1.3/h2/跳转），仍按你的选择使用"
     fi
     printf '%s' "$input"; return 0
+  fi
   fi
   info "实测候选池（在 VPS 上测，延迟低者胜）..." >&2
   for d in "${TARGET_POOL[@]}"; do
@@ -847,9 +850,9 @@ apply_all() {
     gen_xray_config
     "$XRAY_BIN" run -test -config "$PM_HOME/xray.json" >/dev/null 2>&1 \
       || { err "Xray 配置校验失败，已恢复旧配置"; [[ -f "$PM_HOME/xray.json.bak" ]] && mv "$PM_HOME/xray.json.bak" "$PM_HOME/xray.json"; return 1; }
-    svc xray restart || return 1
+    [[ -n "${PM_DEFER:-}" ]] || svc xray restart || return 1
   else
-    svc xray stop
+    [[ -n "${PM_DEFER:-}" ]] || svc xray stop
   fi
   if has_any "${SING_PROTOS[@]}"; then
     install_singbox || return 1
@@ -857,23 +860,22 @@ apply_all() {
     gen_singbox_config
     "$SINGBOX_BIN" check -c "$PM_HOME/singbox.json" \
       || { err "sing-box 配置校验失败，已恢复旧配置"; [[ -f "$PM_HOME/singbox.json.bak" ]] && mv "$PM_HOME/singbox.json.bak" "$PM_HOME/singbox.json"; return 1; }
-    svc singbox restart || return 1
+    [[ -n "${PM_DEFER:-}" ]] || svc singbox restart || return 1
   else
-    svc singbox stop
+    [[ -n "${PM_DEFER:-}" ]] || svc singbox stop
   fi
   if proto_exists sudoku; then
     install_sudoku || return 1
     gen_decoy
-    svc decoy restart || return 1
+    [[ -n "${PM_DEFER:-}" ]] || svc decoy restart || return 1
     gen_sudoku_config
-    svc sudoku restart || return 1
+    [[ -n "${PM_DEFER:-}" ]] || svc sudoku restart || return 1
   else
-    svc sudoku stop
-    svc decoy stop
+    [[ -n "${PM_DEFER:-}" ]] || { svc sudoku stop; svc decoy stop; }
   fi
   if proto_exists wireguard; then
     gen_wg_config
-    if [[ "${PM_NO_SYSTEMD:-0}" != "1" ]]; then
+    if [[ "${PM_NO_SYSTEMD:-0}" != "1" && -z "${PM_DEFER:-}" ]]; then
       systemctl enable wg-quick@pm-wg0 >/dev/null 2>&1 || true
       systemctl restart wg-quick@pm-wg0 \
         || { err "WireGuard 启动失败，日志：journalctl -u wg-quick@pm-wg0 -n 30"; return 1; }
@@ -912,7 +914,7 @@ Restart=on-failure
 [Install]
 WantedBy=multi-user.target
 EOF
-    if [[ "${PM_NO_SYSTEMD:-0}" != "1" ]]; then
+    if [[ "${PM_NO_SYSTEMD:-0}" != "1" && -z "${PM_DEFER:-}" ]]; then
       systemctl daemon-reload 2>/dev/null || true
       systemctl enable proxy-menu-sshd >/dev/null 2>&1 || true
       systemctl restart proxy-menu-sshd \
@@ -923,9 +925,11 @@ EOF
     systemctl disable --now proxy-menu-sshd >/dev/null 2>&1 || true
   fi
 
-  apply_firewall
-  # 订阅已生成则自动刷新内容，避免拉到旧节点
-  [[ -n "$(state_get '.sub_token')" ]] && gen_subscription
+  if [[ -z "${PM_DEFER:-}" ]]; then
+    apply_firewall
+    # 订阅已生成则自动刷新内容，避免拉到旧节点
+    [[ -n "$(state_get '.sub_token')" ]] && gen_subscription
+  fi
   return 0
 }
 
@@ -968,7 +972,7 @@ add_tls_proto() { # add_tls_proto <键> <名称> <tcp|udp>
   local port; port="$(ask_port "$net" "$name")" || return 1
   if [[ "$key" == "hysteria2" ]]; then
     local hop=""
-    if [[ "$(ask '开启端口跳跃（抗 UDP QoS，需安全组放行一段 UDP）？[y/N] ')" =~ ^[Yy]$ ]]; then
+    if [[ -z "${PM_AUTO:-}" && "$(ask '开启端口跳跃（抗 UDP QoS，需安全组放行一段 UDP）？[y/N] ')" =~ ^[Yy]$ ]]; then
       hop="$(ask '跳跃端口范围（如 20000-30000，回车随机一段）：')"
       if [[ "$hop" =~ ^([0-9]+)-([0-9]+)$ ]]; then
         local hs="${BASH_REMATCH[1]}" he="${BASH_REMATCH[2]}" used overlap=0 up
@@ -1990,7 +1994,8 @@ MENU
         [[ "$seen" == *" $one "* ]] || { dedup="$dedup $one"; seen="$seen$one "; }
       done
       if (( ! valid )); then warn "多选只能选 1-17 的协议，管理项请单独选"; continue; fi
-      choice="$dedup"; PM_BATCH=1
+      choice="$dedup"; PM_BATCH=1; PM_DEFER=1
+      [[ "$(ask '全部随机端口+自动目标？[Y/n] ')" =~ ^[Nn]$ ]] || PM_AUTO=1
     fi
     local one
     for one in $choice; do
@@ -2014,7 +2019,8 @@ MENU
     esac
     done
     if [[ -n "${PM_BATCH:-}" ]]; then
-      PM_BATCH=""
+      PM_BATCH=""; PM_DEFER=""; PM_AUTO=""
+      apply_all
       local keys=(x vless_vision vless_xhttp vmess trojan shadowsocks socks http ssh shadowtls anytls hysteria2 tuic snell masque naive sudoku wireguard)
       local missing=""
       for one in $choice; do proto_exists "${keys[$one]}" || missing="$missing $one"; done
