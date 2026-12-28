@@ -141,6 +141,7 @@ port_in_use() { # port_in_use <tcp|udp> <端口>：系统监听或状态里已�
   jq -e --argjson p "$port" '[.protocols[] | .inner_port // empty] | index($p)' "$PM_STATE" >/dev/null 2>&1 && return 0
   local hop; hop="$(state_get '.protocols.hysteria2.hop')"
   if [[ "$hop" =~ ^([0-9]+)-([0-9]+)$ ]] && (( port >= BASH_REMATCH[1] && port <= BASH_REMATCH[2] )); then return 0; fi
+  [[ -f "$PM_HOME/relay.txt" ]] && grep -q "^$port " "$PM_HOME/relay.txt" && return 0
   local used
   used="$(jq -r --arg p "$proto" \
     '[.protocols[] | select(.net == $p or .net == "both" or $p == "both") | .port] | .[]' "$PM_STATE" 2>/dev/null)"
@@ -1621,6 +1622,11 @@ show_status() {
   local tv="未安装"
   [[ -x "$SUDOKU_BIN" ]] && tv="$("$SUDOKU_BIN" --version 2>/dev/null | head -1 || echo 已安装)"
   echo "已装 tsudoku：$tv"
+  if [[ -s "$PM_HOME/relay.txt" ]]; then
+    echo "中转：$(wc -l < "$PM_HOME/relay.txt") 条，nft 表 $(nft list table inet proxy_menu_relay >/dev/null 2>&1 && echo 在 || echo 不在!)"
+  fi
+  local sp; sp="$(state_get '.sub_port')"
+  [[ -n "$sp" ]] && echo "订阅端口：$sp $(ss -tln 2>/dev/null | grep -qE "[:.]$sp[[:space:]]" && echo 监听中 || echo 未监听!)"
 }
 
 pick_installed() { # 输出选中的协议键
@@ -1855,7 +1861,9 @@ relay_setup() { # 端口转发中转：多台落地，换端口区分
   touch "$file"
   echo "当前中转："; cat "$file" 2>/dev/null; echo
   local act; act="$(ask '1) 添加 2) 删除 3) 清空 [1] ')"; act="${act:-1}"
-  if [[ "$act" == "3" ]]; then : > "$file"
+  if [[ "$act" == "3" ]]; then
+    [[ "$(ask '确认清空全部中转？[y/N] ')" =~ ^[Yy]$ ]] || return
+    : > "$file"
   elif [[ "$act" == "2" ]]; then
     local lp; lp="$(ask '删哪个本地端口？ ')"
     if [[ "$lp" =~ ^[0-9]+$ ]]; then lp=$((10#$lp)); grep -v "^$lp " "$file" > "$file.tmp" || true; mv "$file.tmp" "$file"
@@ -1868,11 +1876,12 @@ relay_setup() { # 端口转发中转：多台落地，换端口区分
     if ! [[ "$lp" =~ ^[0-9]+$ && "$rp" =~ ^[0-9]+$ ]]; then err "端口无效，未添加"; return; fi
     lp=$((10#$lp)); rp=$((10#$rp))
     if (( lp<1 || lp>65535 || rp<1 || rp>65535 )); then err "端口无效，未添加"; return; fi
-    if ! [[ "$rip" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || (( BASH_REMATCH[1]>255 || BASH_REMATCH[2]>255 || BASH_REMATCH[3]>255 || BASH_REMATCH[4]>255 )); then
+    if ! [[ "$rip" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || (( 10#${BASH_REMATCH[1]}>255 || 10#${BASH_REMATCH[2]}>255 || 10#${BASH_REMATCH[3]}>255 || 10#${BASH_REMATCH[4]}>255 )); then
       err "落地 IP 无效，未添加"; return
     fi
     if [[ "$proto" != "tcp" && "$proto" != "udp" && "$proto" != "both" ]]; then err "协议无效（tcp/udp/both），未添加"; return; fi
     if grep -q "^$lp " "$file"; then err "本地端口 $lp 已有中转，未添加"; return; fi
+    if port_in_use both "$lp"; then err "本地端口 $lp 已被协议/系统占用，未添加"; return; fi
     local rname; rname="$(ask '中转名称（备注，可空）： ')"
     echo "$lp $rip $rp $proto ${rname:-未命名}" >> "$file"
   fi
@@ -1900,7 +1909,7 @@ relay_setup() { # 端口转发中转：多台落地，换端口区分
   sysctl -w net.ipv4.ip_forward=1 >/dev/null
   echo "net.ipv4.ip_forward=1" > /etc/sysctl.d/99-proxy-menu-forward.conf
   nft delete table inet proxy_menu_relay 2>/dev/null || true
-  if nft -f "$PM_HOME/relay.nft"; then ok "中转已生效"; else err "nft 加载失败，中转未生效，请检查落地 IP/端口"; return; fi
+  if nft -f "$PM_HOME/relay.nft"; then ok "中转已生效"; else err "nft 加载失败，中转未生效，已回滚最后一行"; sed -i '$d' "$file"; return; fi
   cat > "$PM_SYSTEMD_DIR/proxy-menu-relay.service" <<EOF2
 [Unit]
 Description=proxy-menu relay
@@ -1946,7 +1955,7 @@ ${c_cyn}│${c_off} ${c_yel}[30]${c_off} 中转转发                           
 ${c_cyn}└──────────────────────────────────────────────────────────────┘${c_off}
 
 ${c_yel}┌─[ 💡 操作说明 / Instructions ]───────────────────────────────┐${c_off}
-${c_yel}│${c_off} ${c_yel}[0]${c_off} 退出 · 多选: 编号空格隔开 (如 1 11 16) · all=一键全装    ${c_yel}│${c_off}
+${c_yel}│${c_off} ${c_yel}[0]${c_off} 退出 · 多选: 编号空格隔开 (如 1 11 16) · all=一键全装 · rec=推荐三件套    ${c_yel}│${c_off}
 ${c_yel}└──────────────────────────────────────────────────────────────┘${c_off}
 MENU
     else
@@ -1971,11 +1980,12 @@ ${c_yel}-- 管理 --${c_off}
   28) BBR 调优        29) fail2ban
   30) 中转转发          
 
-  0) 退出   多选：编号空格隔开，如 1 11 16；all=一键全装
+  0) 退出   多选：编号空格隔开，如 1 11 16；all=一键全装 · rec=推荐三件套
 MENU
     fi
     local choice; read -r -p '选择 [ 0 - 30 / all ]: ' choice || exit 0
     choice="${choice//,/ }"
+    if [[ "${choice,,}" == "rec" || "$choice" == "推荐" ]]; then choice="1 11 10"; fi
     if [[ "${choice,,}" == "all" || "${choice,,}" == "a" || "$choice" == "全部" ]]; then
       local mem; mem="$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)"
       if (( mem < 900 )); then
@@ -1995,7 +2005,7 @@ MENU
       done
       if (( ! valid )); then warn "多选只能选 1-17 的协议，管理项请单独选"; continue; fi
       choice="$dedup"; PM_BATCH=1; PM_DEFER=1
-      [[ "$(ask '全部随机端口+自动目标？[Y/n] ')" =~ ^[Nn]$ ]] || PM_AUTO=1
+      [[ "$(ask '全部随机端口+自动目标？（随机端口需在云安全组逐个放行）[Y/n] ')" =~ ^[Nn]$ ]] || PM_AUTO=1
     fi
     local one
     for one in $choice; do
@@ -2020,12 +2030,13 @@ MENU
     done
     if [[ -n "${PM_BATCH:-}" ]]; then
       PM_BATCH=""; PM_DEFER=""; PM_AUTO=""
-      apply_all
+      apply_all || warn "统一生效失败，请看上面报错"
       local keys=(x vless_vision vless_xhttp vmess trojan shadowsocks socks http ssh shadowtls anytls hysteria2 tuic snell masque naive sudoku wireguard)
       local missing=""
       for one in $choice; do proto_exists "${keys[$one]}" || missing="$missing $one"; done
       echo; ok "批量安装完成"; show_nodes
       [[ -n "$missing" ]] && warn "没装上：$missing"
+      echo "下一步：18 看节点链接 · 26 开订阅地址 · 云安全组放行上面各协议端口（TCP/UDP 分开）"
       pause_menu
     fi
   done
