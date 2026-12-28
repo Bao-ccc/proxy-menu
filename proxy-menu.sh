@@ -1898,30 +1898,32 @@ menu() {
     show_header
     echo
     local cols; cols="$(tput cols 2>/dev/null || echo 80)"
-    if [[ "$cols" -ge 72 ]]; then
+    if [[ "$cols" -ge 64 ]]; then
       cat <<MENU
-${c_cyn}┌────────────────────────────────────────────────────────────────────────┐${c_off}
-${c_cyn}│${c_off}              🚀 PROXY-MENU · 节点及协议管理面板                       ${c_cyn}│${c_off}
-${c_cyn}└────────────────────────────────────────────────────────────────────────┘${c_off}
+${c_cyn}┌──────────────────────────────────────────────────────────────┐${c_off}
+${c_cyn}│${c_off}        🚀 PROXY-MENU · 节点及协议管理面板         ${c_cyn}│${c_off}
+${c_cyn}└──────────────────────────────────────────────────────────────┘${c_off}
 
-${c_grn}┌─[ 📦 添加协议 / Protocols ]────────────────────────────────────────────┐${c_off}
-${c_grn}│${c_off} ${c_yel}[01]${c_off} VLESS-Vision   ${c_yel}[02]${c_off} VLESS-XHTTP    ${c_yel}[03]${c_off} VMess        ${c_yel}[04]${c_off} Trojan  ${c_grn}│${c_off}
-${c_grn}│${c_off} ${c_yel}[05]${c_off} Shadowsocks    ${c_yel}[06]${c_off} SOCKS          ${c_yel}[07]${c_off} HTTP         ${c_yel}[08]${c_off} SSH     ${c_grn}│${c_off}
-${c_grn}│${c_off} ${c_yel}[09]${c_off} ShadowTLS      ${c_yel}[10]${c_off} AnyTLS         ${c_yel}[11]${c_off} Hysteria2    ${c_yel}[12]${c_off} TUIC    ${c_grn}│${c_off}
-${c_grn}│${c_off} ${c_yel}[13]${c_off} Snell          ${c_yel}[14]${c_off} MASQUE         ${c_yel}[15]${c_off} Naive        ${c_yel}[16]${c_off} Sudoku v2  ${c_grn}│${c_off}
-${c_grn}│${c_off} ${c_yel}[17]${c_off} WireGuard                                                      ${c_grn}│${c_off}
-${c_grn}└────────────────────────────────────────────────────────────────────────┘${c_off}
+${c_grn}┌─[ 📦 添加协议 / Protocols ]──────────────────────────────────┐${c_off}
+${c_grn}│${c_off} ${c_yel}[01]${c_off} VLESS-Vision   ${c_yel}[02]${c_off} VLESS-XHTTP    ${c_yel}[03]${c_off} VMess           ${c_grn}│${c_off}
+${c_grn}│${c_off} ${c_yel}[04]${c_off} Trojan         ${c_yel}[05]${c_off} Shadowsocks    ${c_yel}[06]${c_off} SOCKS           ${c_grn}│${c_off}
+${c_grn}│${c_off} ${c_yel}[07]${c_off} HTTP           ${c_yel}[08]${c_off} SSH            ${c_yel}[09]${c_off} ShadowTLS       ${c_grn}│${c_off}
+${c_grn}│${c_off} ${c_yel}[10]${c_off} AnyTLS         ${c_yel}[11]${c_off} Hysteria2      ${c_yel}[12]${c_off} TUIC            ${c_grn}│${c_off}
+${c_grn}│${c_off} ${c_yel}[13]${c_off} Snell          ${c_yel}[14]${c_off} MASQUE         ${c_yel}[15]${c_off} Naive           ${c_grn}│${c_off}
+${c_grn}│${c_off} ${c_yel}[16]${c_off} Sudoku v2      ${c_yel}[17]${c_off} WireGuard                           ${c_grn}│${c_off}
+${c_grn}└──────────────────────────────────────────────────────────────┘${c_off}
 
-${c_cyn}┌─[ ⚙️ 管理选项 / Management ]───────────────────────────────────────────┐${c_off}
-${c_cyn}│${c_off} ${c_yel}[18]${c_off} 查看节点       ${c_yel}[19]${c_off} mihomo 片段    ${c_yel}[20]${c_off} 删除协议     ${c_yel}[21]${c_off} 改端口  ${c_cyn}│${c_off}
-${c_cyn}│${c_off} ${c_yel}[22]${c_off} 换伪装目标     ${c_yel}[23]${c_off} 更新核心       ${c_yel}[24]${c_off} 备份配置     ${c_yel}[25]${c_off} 卸载    ${c_cyn}│${c_off}
-${c_cyn}│${c_off} ${c_yel}[26]${c_off} 订阅地址       ${c_yel}[27]${c_off} 状态检查       ${c_yel}[28]${c_off} BBR 调优     ${c_yel}[29]${c_off} fail2ban${c_cyn}│${c_off}
-${c_cyn}│${c_off} ${c_yel}[30]${c_off} 中转转发                                                          ${c_cyn}│${c_off}
-${c_cyn}└────────────────────────────────────────────────────────────────────────┘${c_off}
+${c_cyn}┌─[ ⚙️ 管理选项 / Management ]─────────────────────────────────┐${c_off}
+${c_cyn}│${c_off} ${c_yel}[18]${c_off} 查看节点       ${c_yel}[19]${c_off} mihomo 片段    ${c_yel}[20]${c_off} 删除协议        ${c_cyn}│${c_off}
+${c_cyn}│${c_off} ${c_yel}[21]${c_off} 改端口         ${c_yel}[22]${c_off} 换伪装目标     ${c_yel}[23]${c_off} 更新核心        ${c_cyn}│${c_off}
+${c_cyn}│${c_off} ${c_yel}[24]${c_off} 备份配置       ${c_yel}[25]${c_off} 卸载           ${c_yel}[26]${c_off} 订阅地址        ${c_cyn}│${c_off}
+${c_cyn}│${c_off} ${c_yel}[27]${c_off} 状态检查       ${c_yel}[28]${c_off} BBR 调优       ${c_yel}[29]${c_off} fail2ban        ${c_cyn}│${c_off}
+${c_cyn}│${c_off} ${c_yel}[30]${c_off} 中转转发                                                ${c_cyn}│${c_off}
+${c_cyn}└──────────────────────────────────────────────────────────────┘${c_off}
 
-${c_yel}┌─[ 💡 操作说明 / Instructions ]─────────────────────────────────────────┐${c_off}
-${c_yel}│${c_off} ${c_yel}[0]${c_off} 退出面板  ·  多选: 编号空格隔开 (如 1 11 16)  ·  all = 一键全装    ${c_yel}│${c_off}
-${c_yel}└────────────────────────────────────────────────────────────────────────┘${c_off}
+${c_yel}┌─[ 💡 操作说明 / Instructions ]───────────────────────────────┐${c_off}
+${c_yel}│${c_off} ${c_yel}[0]${c_off} 退出 · 多选: 编号空格隔开 (如 1 11 16) · all=一键全装    ${c_yel}│${c_off}
+${c_yel}└──────────────────────────────────────────────────────────────┘${c_off}
 MENU
     else
       cat <<MENU
@@ -1930,20 +1932,20 @@ ${c_grn}-- 添加协议 --${c_off}
   3) VMess          4) Trojan
   5) Shadowsocks    6) SOCKS
   7) HTTP           8) SSH
-  9) ShadowTLS     10) AnyTLS
- 11) Hysteria2     12) TUIC
- 13) Snell         14) MASQUE
- 15) Naive         16) Sudoku v2
- 17) WireGuard
+  9) ShadowTLS      10) AnyTLS
+  11) Hysteria2     12) TUIC
+  13) Snell         14) MASQUE
+  15) Naive         16) Sudoku v2
+  17) WireGuard     
 
 ${c_yel}-- 管理 --${c_off}
- 18) 查看节点      19) mihomo 片段
- 20) 删除协议      21) 改端口
- 22) 换伪装目标    23) 更新核心
- 24) 备份配置      25) 卸载
- 26) 订阅地址      27) 状态检查
- 28) BBR 调优      29) fail2ban
- 30) 中转转发
+  18) 查看节点          19) mihomo 片段
+  20) 删除协议          21) 改端口
+  22) 换伪装目标         23) 更新核心
+  24) 备份配置          25) 卸载
+  26) 订阅地址          27) 状态检查
+  28) BBR 调优        29) fail2ban
+  30) 中转转发          
 
   0) 退出   多选：编号空格隔开，如 1 11 16；all=一键全装
 MENU
