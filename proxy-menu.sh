@@ -2054,11 +2054,12 @@ ${c_cyn}│${c_off} ${c_yel}[18]${c_off} 查看节点       ${c_yel}[19]${c_off}
 ${c_cyn}│${c_off} ${c_yel}[21]${c_off} 改端口         ${c_yel}[22]${c_off} 换伪装目标     ${c_yel}[23]${c_off} 更新核心        ${c_cyn}│${c_off}
 ${c_cyn}│${c_off} ${c_yel}[24]${c_off} 备份配置       ${c_yel}[25]${c_off} 卸载           ${c_yel}[26]${c_off} 订阅地址        ${c_cyn}│${c_off}
 ${c_cyn}│${c_off} ${c_yel}[27]${c_off} 状态检查       ${c_yel}[28]${c_off} BBR 调优       ${c_yel}[29]${c_off} fail2ban        ${c_cyn}│${c_off}
-${c_cyn}│${c_off} ${c_yel}[30]${c_off} 中转转发       ${c_yel}[31]${c_off} 更新脚本       ${c_yel}[32]${c_off} 看日志       ${c_yel}[33]${c_off} 重启服务${c_cyn}│${c_off}
+${c_cyn}│${c_off} ${c_yel}[30]${c_off} 中转转发       ${c_yel}[31]${c_off} 更新脚本       ${c_yel}[32]${c_off} 看日志          ${c_cyn}│${c_off}
+${c_cyn}│${c_off} ${c_yel}[33]${c_off} 重启服务                                                   ${c_cyn}│${c_off}
 ${c_cyn}└──────────────────────────────────────────────────────────────┘${c_off}
 
 ${c_yel}┌─[ 💡 操作说明 / Instructions ]───────────────────────────────┐${c_off}
-${c_yel}│${c_off} ${c_yel}[0]${c_off} 退出 · 多选: 编号空格隔开 (如 1 11 16) · all=一键全装 · rec=推荐三件套    ${c_yel}│${c_off}
+${c_yel}│${c_off} ${c_yel}[0]${c_off} 退出 · 多选编号空格隔开 · all=全装 · rec=推荐三件套          ${c_yel}│${c_off}
 ${c_yel}└──────────────────────────────────────────────────────────────┘${c_off}
 MENU
     else
