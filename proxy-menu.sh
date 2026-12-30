@@ -1165,10 +1165,11 @@ insecure_flag() { [[ "$(state_get '.cert_insecure')" == "true" ]] && printf '1' 
 
 self_check() {
   echo "装完自测（服务端监听）："
-  local k port
+  local k port net flags
   for k in $(installed_keys); do
-    port="$(proto_get "$k" port)"
-    if ss -tuln 2>/dev/null | grep -qE "[:.]$port[[:space:]]"; then
+    port="$(proto_get "$k" port)"; net="$(proto_get "$k" net)"
+    flags="t"; [[ "$net" == "udp" ]] && flags="u"; [[ "$net" == "both" ]] && flags="tu"
+    if ss -ln"$flags" 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${port}$"; then
       printf '  ✓ %s %s\n' "${PROTO_NAMES[$k]:-$k}" "$port"
     else
       printf '  %s✗ %s %s 未监听，去菜单 32 看日志%s\n' "$c_red" "${PROTO_NAMES[$k]:-$k}" "$port" "$c_off"
@@ -1184,8 +1185,10 @@ print_ports_list() {
   local sp; sp="$(state_get '.sub_port')"; [[ -n "$sp" ]] && echo "  订阅 tcp/$sp"
 }
 show_nodes() {
-  local host v4 v6 ins; host="$(node_host)"; v4="$(state_get '.public_ipv4')"
+  local host v4 v6 ins mn; host="$(node_host)"; v4="$(state_get '.public_ipv4')"
   v6="$(state_get '.public_ipv6')"; ins="$(insecure_flag)"
+  mn="$(state_get '.machine_name')"; [[ -n "$mn" ]] || mn="$(hostname -s 2>/dev/null || echo PM)"
+  mn="${mn//[^A-Za-z0-9._-]/-}"; [[ -n "$mn" ]] || mn="PM"
   echo; echo "========== 节点信息（请妥善保存，含密钥）=========="
   local links=()
   if proto_exists vless_vision; then
@@ -1216,8 +1219,8 @@ show_nodes() {
     local p vj; p="$(jq -c .protocols.vmess "$PM_STATE")"
     vj="$(jq -cn --arg add "$host" --argjson port "$(jq -r .port <<<"$p")" \
       --arg id "$(jq -r .uuid <<<"$p")" --arg path "$(jq -r .path <<<"$p")" \
-      --arg host "$host" \
-      '{v:"2",ps:"PM-VMess",add:$add,port:($port|tostring),id:$id,aid:"0",
+      --arg host "$host" --arg ps "$mn-VMess" \
+      '{v:"2",ps:$ps,add:$add,port:($port|tostring),id:$id,aid:"0",
         scy:"auto",net:"ws",type:"none",host:$host,path:$path,tls:"tls",
         sni:$host,alpn:""}' | base64 -w0)"
     links+=("vmess://$vj")
@@ -1255,6 +1258,7 @@ show_nodes() {
     links+=("masque://$(jq -r .username <<<"$p"):$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&allowInsecure=${ins}#PM-MASQUE")
   fi
 
+  links=("${links[@]//#PM-/#$mn-}")
   local l; for l in "${links[@]:-}"; do [[ -n "$l" ]] && { echo; echo "$l"; }; done; echo
   [[ -n "$v6" ]] && info "IPv6 可用（$v6）：把链接里的 IPv4 换成 [$v6] 即为 IPv6 节点，TLS 协议用域名则自动双栈"
   if proto_exists wireguard; then
@@ -1279,8 +1283,8 @@ EOF
   if proto_exists sudoku; then
     local sp; sp="$(jq -c .protocols.sudoku "$PM_STATE")"
     local payload
-    echo "Sudoku v2（无伪装）: sudoku://$(jq -r .user_private <<<"$sp")@$host:$(jq -r .port <<<"$sp")?server_key=$(jq -r .server_public <<<"$sp")&httpmask_disable=true&padding_rate=0.1#PM-Sudoku"
-    echo; echo "Sudoku v2（HTTP 伪装）: sudoku://$(jq -r .user_private <<<"$sp")@$host:$(jq -r .port <<<"$sp")?server_key=$(jq -r .server_public <<<"$sp")&httpmask_disable=false&padding_rate=0.1#PM-Sudoku-HTTP"
+    echo "Sudoku v2（无伪装）: sudoku://$(jq -r .user_private <<<"$sp")@$host:$(jq -r .port <<<"$sp")?server_key=$(jq -r .server_public <<<"$sp")&httpmask_disable=true&padding_rate=0.1#$mn-Sudoku"
+    echo; echo "Sudoku v2（HTTP 伪装）: sudoku://$(jq -r .user_private <<<"$sp")@$host:$(jq -r .port <<<"$sp")?server_key=$(jq -r .server_public <<<"$sp")&httpmask_disable=false&padding_rate=0.1#$mn-Sudoku-HTTP"
     echo "  服务器 $host  端口 $(jq -r .port <<<"$sp")  表格类型 prefer_ascii  填充率 0.1  UDP on"
   fi
 
@@ -1296,8 +1300,6 @@ EOF
   fi
 
   echo "======================================================"
-  local mn; mn="$(state_get '.machine_name')"; [[ -n "$mn" ]] || mn="$(hostname -s 2>/dev/null || echo PM)"
-  links=("${links[@]//#PM-/#$mn-}")
   if command -v qrencode >/dev/null && [[ -t 0 && ${#links[@]} -gt 0 ]]; then
     [[ "$(ask '显示节点二维码？[y/N] ')" =~ ^[Yy]$ ]] || return 0
     for l in "${links[@]}"; do echo "$l"; qrencode -t ANSIUTF8 "$l"; done
@@ -1317,6 +1319,11 @@ show_nodes_pick() {
   else show_nodes; fi
 }
 show_mihomo() {
+  local mn; mn="$(state_get '.machine_name')"; [[ -n "$mn" ]] || mn="$(hostname -s 2>/dev/null || echo PM)"
+  mn="${mn//[^A-Za-z0-9._-]/-}"; [[ -n "$mn" ]] || mn="PM"
+  _show_mihomo_raw | sed "s/name: PM-/name: $mn-/g"
+}
+_show_mihomo_raw() {
   local host v4 ins; host="$(node_host)"; v4="$(state_get '.public_ipv4')"
   ins="$(insecure_flag)"; local skip=false; [[ "$ins" == "1" ]] && skip=true
   echo "# mihomo / Nikki 节点片段（粘到 proxies: 下）"
@@ -1724,6 +1731,11 @@ restore_backup() {
   f="${files[$((10#$n-1))]}"
   tar -tzf "$f" 2>/dev/null | grep -q 'etc/proxy-menu/state.json' || { err "备份包不含 state.json，拒绝恢复"; return 1; }
   [[ "$(ask "确认恢复 $f（覆盖当前配置）？[y/N] ")" =~ ^[Yy]$ ]] || return 0
+  backup_all || { err "恢复前备份当前配置失败，已取消恢复"; return 1; }
+  if [[ "${PM_NO_SYSTEMD:-0}" != "1" ]]; then
+    systemctl stop proxy-menu-singbox proxy-menu-xray proxy-menu-sudoku \
+      proxy-menu-decoy proxy-menu-sub proxy-menu-sshd wg-quick@pm-wg0 >/dev/null 2>&1 || true
+  fi
   tar -xzf "$f" -C / && apply_all && ok "已恢复并生效"
 }
 backup_menu() {
@@ -1735,12 +1747,15 @@ backup_menu() {
 }
 self_update() {
   [[ "$(ask "当前 v$SCRIPT_VERSION，从 GitHub 拉最新版脚本并重启菜单？[y/N] ")" =~ ^[Yy]$ ]] || return 0
-  local tmp; tmp="$(mktemp)"
+  local tmp target; tmp="$(mktemp)"
+  case "$0" in */proxy-menu.sh|proxy-menu.sh) target="$0" ;; *) target="./proxy-menu.sh" ;; esac
   curl -fsSL https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main/proxy-menu.sh -o "$tmp" \
     && bash -n "$tmp" || { err "下载或校验失败，未更新"; rm -f "$tmp"; return 1; }
-  cp "$tmp" ./proxy-menu.sh; rm -f "$tmp"
-  ok "已更新，重启菜单"
-  exec bash ./proxy-menu.sh
+  [[ -f "$target" ]] && cp "$target" "$target.bak"
+  cp "$tmp" "$target" && chmod +x "$target" || { err "写入 $target 失败，未更新"; rm -f "$tmp"; return 1; }
+  rm -f "$tmp"
+  ok "已更新（旧版留 $target.bak），重启菜单"
+  exec bash "$target"
 }
 show_logs() {
   local svcs=(singbox xray sudoku decoy sub sshd) i=1 x
@@ -2038,7 +2053,8 @@ ${c_yel}-- 管理 --${c_off}
   24) 备份配置          25) 卸载
   26) 订阅地址          27) 状态检查
   28) BBR 调优        29) fail2ban
-  30) 中转转发          
+  30) 中转转发        31) 更新脚本
+  32) 看日志
 
   0) 退出   多选：编号空格隔开，如 1 11 16；all=一键全装 · rec=推荐三件套
 MENU
