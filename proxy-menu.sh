@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.3.1"
+SCRIPT_VERSION="0.3.2"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -2101,11 +2101,11 @@ ${c_grn}-- 添加协议 --${c_off}
 ${c_yel}-- 管理 --${c_off}
   18) 查看节点          19) mihomo 片段
   20) 删除协议          21) 改端口
-  22) 换伪装目标         23) 更新核心
+  22) 换伪装目标        23) 更新核心
   24) 备份配置          25) 卸载
   26) 订阅地址          27) 状态检查
-  28) BBR 调优        29) fail2ban
-  30) 中转转发        31) 更新脚本
+  28) BBR 调优          29) fail2ban
+  30) 中转转发          31) 更新脚本
   32) 看日志            33) 重启服务
 
   0) 退出   多选：编号空格隔开，如 1 11 16；all=一键全装 · rec=推荐★
