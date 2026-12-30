@@ -1943,7 +1943,8 @@ fail2ban_setup() {
 relay_setup() { # 端口转发中转：多台落地，换端口区分
   local file="$PM_HOME/relay.txt"
   touch "$file"
-  echo "当前中转："; cat "$file" 2>/dev/null; echo
+  echo "${c_cyn}当前中转（本地端口 → 落地）：${c_off}"
+  if [[ -s "$file" ]]; then local i=0 lp li lport pr nm; while read -r lp li lport pr nm; do i=$((i+1)); printf '  %s%d)%s %s %s → %s:%s (%s)\n' "$c_yel" "$i" "$c_off" "${nm:-未命名}" "$lp" "$li" "$lport" "$pr"; done < "$file"; else echo "  （暂无）"; fi; echo
   local act; act="$(ask '1) 添加 2) 删除 3) 清空 [1] ')"; act="${act:-1}"
   if [[ "$act" == "3" ]]; then
     [[ "$(ask '确认清空全部中转？[y/N] ')" =~ ^[Yy]$ ]] || return
