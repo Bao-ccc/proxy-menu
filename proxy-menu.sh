@@ -964,7 +964,7 @@ add_vless() { # add_vless vision|xhttp
     '{net:"tcp",port:$port,uuid:$uuid,private_key:$priv,public_key:$pub,
       short_id:$sid,target:$target,path:$path}')"
   proto_set "$key" "$obj"
-  apply_all && { ok "$name 已安装"; [[ -n "${PM_BATCH:-}" ]] || show_nodes; }
+  apply_all && { ok "$name 已安装"; [[ -n "${PM_BATCH:-}" ]] || finish_screen; }
 }
 add_tls_proto() { # add_tls_proto <键> <名称> <tcp|udp>
   local key="$1" name="$2" net="$3"
@@ -1007,7 +1007,7 @@ add_tls_proto() { # add_tls_proto <键> <名称> <tcp|udp>
     proto_set "$key" "$(jq -n --arg net "$net" --argjson port "$port" \
       --arg pw "$(rand_pass)" '{net:$net,port:$port,password:$pw}')"
   fi
-  apply_all && { ok "$name 已安装"; [[ -n "${PM_BATCH:-}" ]] || show_nodes; }
+  apply_all && { ok "$name 已安装"; [[ -n "${PM_BATCH:-}" ]] || finish_screen; }
 }
 add_shadowsocks() {
   already shadowsocks "Shadowsocks" && return 0
@@ -1015,7 +1015,7 @@ add_shadowsocks() {
   proto_set shadowsocks "$(jq -n --argjson port "$port" \
     --arg pw "$(openssl rand -base64 16)" \
     '{net:"both",port:$port,method:"2022-blake3-aes-128-gcm",password:$pw}')"
-  apply_all && { ok "Shadowsocks 已安装"; [[ -n "${PM_BATCH:-}" ]] || show_nodes; }
+  apply_all && { ok "Shadowsocks 已安装"; [[ -n "${PM_BATCH:-}" ]] || finish_screen; }
 }
 add_vmess() {
   already vmess "VMess" && return 0
@@ -1024,7 +1024,7 @@ add_vmess() {
   proto_set vmess "$(jq -n --argjson port "$port" \
     --arg uuid "$(cat /proc/sys/kernel/random/uuid)" --arg path "/$(rand_hex 4)" \
     '{net:"tcp",port:$port,uuid:$uuid,path:$path}')"
-  apply_all && { ok "VMess-WS-TLS 已安装"; [[ -n "${PM_BATCH:-}" ]] || show_nodes; }
+  apply_all && { ok "VMess-WS-TLS 已安装"; [[ -n "${PM_BATCH:-}" ]] || finish_screen; }
 }
 add_auth_proto() { # add_auth_proto <socks|http>
   local key="$1" name; name="$(tr 'a-z' 'A-Z' <<<"$key")"
@@ -1033,7 +1033,7 @@ add_auth_proto() { # add_auth_proto <socks|http>
   local port; port="$(ask_port tcp "$name")" || return 1
   proto_set "$key" "$(jq -n --argjson port "$port" --arg pw "$(rand_pass)" \
     '{net:"tcp",port:$port,username:"user",password:$pw}')"
-  apply_all && { ok "$name 已安装"; [[ -n "${PM_BATCH:-}" ]] || show_nodes; }
+  apply_all && { ok "$name 已安装"; [[ -n "${PM_BATCH:-}" ]] || finish_screen; }
 }
 add_tuic() {
   already tuic "TUIC" && return 0
@@ -1042,14 +1042,14 @@ add_tuic() {
   proto_set tuic "$(jq -n --argjson port "$port" \
     --arg uuid "$(cat /proc/sys/kernel/random/uuid)" --arg pw "$(rand_pass)" \
     '{net:"udp",port:$port,uuid:$uuid,password:$pw}')"
-  apply_all && { ok "TUIC 已安装"; [[ -n "${PM_BATCH:-}" ]] || show_nodes; }
+  apply_all && { ok "TUIC 已安装"; [[ -n "${PM_BATCH:-}" ]] || finish_screen; }
 }
 add_snell() {
   already snell "Snell" && return 0
   local port; port="$(ask_port tcp "Snell")" || return 1
   proto_set snell "$(jq -n --argjson port "$port" --arg psk "$(rand_pass)" \
     '{net:"tcp",port:$port,version:4,psk:$psk}')"
-  apply_all && { ok "Snell 已安装（sing-box 入站 v5，链接 version=4）"; [[ -n "${PM_BATCH:-}" ]] || show_nodes; }
+  apply_all && { ok "Snell 已安装（sing-box 入站 v5，链接 version=4）"; [[ -n "${PM_BATCH:-}" ]] || finish_screen; }
 }
 add_naive() {
   already naive "Naive" && return 0
@@ -1060,7 +1060,7 @@ add_naive() {
   local port; port="$(ask_port tcp "Naive")" || return 1
   proto_set naive "$(jq -n --argjson port "$port" --arg pw "$(rand_pass)" \
     '{net:"tcp",port:$port,username:"user",password:$pw}')"
-  apply_all && { ok "Naive 已安装（sing-box 原生入站）"; [[ -n "${PM_BATCH:-}" ]] || show_nodes; }
+  apply_all && { ok "Naive 已安装（sing-box 原生入站）"; [[ -n "${PM_BATCH:-}" ]] || finish_screen; }
 }
 add_shadowtls() {
   already shadowtls "ShadowTLS" && return 0
@@ -1074,7 +1074,7 @@ add_shadowtls() {
     --arg target "$target" \
     '{net:"tcp",port:$port,password:$pw,target:$target,inner_port:$inner,
       inner_method:"2022-blake3-aes-128-gcm",inner_password:$ipw}')"
-  apply_all && { ok "ShadowTLS v3 + Shadowsocks 内层已安装"; [[ -n "${PM_BATCH:-}" ]] || show_nodes; }
+  apply_all && { ok "ShadowTLS v3 + Shadowsocks 内层已安装"; [[ -n "${PM_BATCH:-}" ]] || finish_screen; }
 }
 add_ssh() {
   already ssh "SSH" && return 0
@@ -1090,7 +1090,7 @@ add_ssh() {
     ssh-keygen -t ed25519 -f "$PM_HOME/ssh_host_ed25519_key" -N '' -q
   proto_set ssh "$(jq -n --argjson port "$port" --arg pw "$pw" \
     '{net:"tcp",port:$port,username:"pmssh",password:$pw}')"
-  apply_all && { ok "SSH 代理已安装"; [[ -n "${PM_BATCH:-}" ]] || show_nodes; }
+  apply_all && { ok "SSH 代理已安装"; [[ -n "${PM_BATCH:-}" ]] || finish_screen; }
 }
 install_sudoku() { # Sudoku v2 = tsudoku（与 Rift/FlClash 的 v2 对齐）
   [[ "${PM_FORCE_INSTALL:-0}" != "1" && -x "$SUDOKU_BIN" ]] && "$SUDOKU_BIN" keygen >/dev/null 2>&1 && return 0
@@ -1129,7 +1129,7 @@ add_sudoku() {
     --arg spub "$spub" --arg upriv "$upriv" --arg cred "$cred" \
     '{net:"both",port:$port,server_private:$spriv,server_public:$spub,
       user_private:$upriv,credential:$cred}')"
-  apply_all && { ok "Sudoku v2 已安装（Rift/FlClash 可用，TCP+UDP 同端口）"; [[ -n "${PM_BATCH:-}" ]] || show_nodes; }
+  apply_all && { ok "Sudoku v2 已安装（Rift/FlClash 可用，TCP+UDP 同端口）"; [[ -n "${PM_BATCH:-}" ]] || finish_screen; }
 }
 
 add_masque() {
@@ -1138,7 +1138,7 @@ add_masque() {
   local port; port="$(ask_port udp "MASQUE(HTTP/3)")" || return 1
   proto_set masque "$(jq -n --argjson port "$port" --arg pw "$(rand_pass)" \
     '{net:"udp",port:$port,username:"user",password:$pw}')"
-  apply_all && { ok "MASQUE 已安装（sing-box 1.15 masque-server 端点）"; [[ -n "${PM_BATCH:-}" ]] || show_nodes; }
+  apply_all && { ok "MASQUE 已安装（sing-box 1.15 masque-server 端点）"; [[ -n "${PM_BATCH:-}" ]] || finish_screen; }
 }
 
 add_wireguard() {
@@ -1153,7 +1153,7 @@ add_wireguard() {
     --arg psk "$(wg genpsk)" \
     '{net:"udp",port:$port,server_private:$sp,server_public:$spu,
       client_private:$cp,client_public:$cpu,preshared:$psk}')"
-  apply_all && { ok "WireGuard 已安装"; [[ -n "${PM_BATCH:-}" ]] || show_nodes; }
+  apply_all && { ok "WireGuard 已安装"; [[ -n "${PM_BATCH:-}" ]] || finish_screen; }
 }
 
 # ---------- 节点输出 ----------
@@ -1187,6 +1187,11 @@ print_ports_list() {
   done
   local sp; sp="$(state_get '.sub_port')"; [[ -n "$sp" ]] && echo "  订阅 tcp/$sp"
   local hop; hop="$(state_get '.protocols.hysteria2.hop')"; [[ -n "$hop" ]] && echo "  Hy2跳跃 udp/$hop"
+}
+finish_screen() {
+  show_nodes; self_check; print_ports_list
+  echo "接下来：1) 复制上面链接导入客户端 2) 云安全组放行上面端口 3) 连不上菜单27体检"
+  [[ -t 0 ]] && { read -rp "按回车返回菜单..." _ || true; }
 }
 show_nodes() {
   local host v4 v6 ins mn; host="$(node_host)"; v4="$(state_get '.public_ipv4')"
