@@ -1310,7 +1310,7 @@ EOF
 
   echo "======================================================"
   if command -v qrencode >/dev/null && [[ -t 0 && ${#links[@]} -gt 0 ]]; then
-    [[ -z "${PM_NO_QR:-}" && "$(ask '显示节点二维码？[y/N] ')" =~ ^[Yy]$ ]] || return 0
+    [[ -z "${PM_NO_QR:-}" && "$(ask '显示节点二维码？[回车是/0否] ')" =~ ^[Yy]$ ]] || return 0
     for l in "${links[@]}"; do echo "$l"; qrencode -t ANSIUTF8 "$l"; done
   fi
 }
@@ -1678,7 +1678,7 @@ pick_installed() { # 输出选中的协议键
 }
 remove_proto() {
   local k; k="$(pick_installed)" || return 1
-  [[ "$(ask "确认删除 ${PROTO_NAMES[$k]:-$k}？[y/N] ")" =~ ^[Yy]$ ]] || return 0
+  [[ "$(ask "确认删除 ${PROTO_NAMES[$k]:-$k}？输入1确认，回车取消 ")" =~ ^1$ ]] || return 0
   cp "$PM_STATE" "$PM_HOME/state-before-delete.json"; proto_del "$k"; apply_all && ok "已删除 ${PROTO_NAMES[$k]:-$k}（旧链接失效，订阅已刷新；误删可恢复 state-before-delete.json）"
 }
 change_port() {
@@ -1709,7 +1709,7 @@ change_target() {
 update_cores() {
   [[ -n "$XRAY_VERSION$SINGBOX_VERSION" ]] || resolve_versions
   info "更新核心到最新版（Xray v$XRAY_VERSION / sing-box v$SINGBOX_VERSION），失败自动回滚"
-  [[ "$(ask '确认更新？[y/N] ')" =~ ^[Yy]$ ]] || { info "已取消更新"; return 0; }
+  [[ "$(ask '确认更新？[回车是/0否] ')" =~ ^[Yy]$ ]] || { info "已取消更新"; return 0; }
   local b; b="$(mktemp -d)"
   [[ -x "$XRAY_BIN" ]] && cp "$XRAY_BIN" "$b/xray"
   [[ -x "$SINGBOX_BIN" ]] && cp "$SINGBOX_BIN" "$b/sing-box"
@@ -1742,7 +1742,7 @@ restore_backup() {
   grep -qx 'etc/proxy-menu/state.json' <<<"$members" || { err "备份包不含 state.json，拒绝恢复"; return 1; }
   if grep -q '\.\.' <<<"$members" || grep -qvE '^etc/proxy-menu(/.*)?$' <<<"$members"; then err "备份包含 etc/proxy-menu 之外的文件，拒绝恢复"; return 1; fi
   if tar -tvzf "$f" 2>/dev/null | grep -qE '^[lhbcps]'; then err "备份包含链接/设备文件，拒绝恢复"; return 1; fi
-  [[ "$(ask "确认恢复 $f（覆盖当前配置）？[y/N] ")" =~ ^[Yy]$ ]] || return 0
+  [[ "$(ask "确认恢复 $f（覆盖当前配置）？输入1确认，回车取消 ")" =~ ^1$ ]] || return 0
   backup_all || { err "恢复前备份当前配置失败，已取消恢复"; return 1; }
   if [[ "${PM_NO_SYSTEMD:-0}" != "1" ]]; then
     systemctl stop proxy-menu-singbox proxy-menu-xray proxy-menu-sudoku \
@@ -1785,7 +1785,7 @@ show_logs() {
   elif (( 10#$n==${#svcs[@]}+1 )); then journalctl -u wg-quick@pm-wg0 -n 50 --no-pager; fi
 }
 uninstall_all() {
-  [[ "$(ask '确认卸载 proxy-menu（服务、核心、防火墙规则）？[y/N] ')" =~ ^[Yy]$ ]] || return 0
+  [[ "$(ask '确认卸载 proxy-menu？输入1确认，回车取消 ')" =~ ^1$ ]] || return 0
   svc xray stop; svc singbox stop; svc sudoku stop; svc decoy stop; svc sub stop
   systemctl disable --now wg-quick@pm-wg0 proxy-menu-sshd proxy-menu-cert.timer \
     proxy-menu-firewall >/dev/null 2>&1 || true
@@ -1805,7 +1805,7 @@ uninstall_all() {
   rm -f "$PM_SYSTEMD_DIR"/proxy-menu-*.service "$PM_SYSTEMD_DIR"/proxy-menu-*.timer
   rm -f "$XRAY_BIN" "$SINGBOX_BIN" "$SUDOKU_BIN" "$PM_WG_CONF"
   systemctl daemon-reload 2>/dev/null || true
-  if [[ "$(ask '连同配置/证书/密钥一起删除？[y/N] ')" =~ ^[Yy]$ ]]; then
+  if [[ "$(ask '连同配置/证书/密钥一起删除？输入1确认，回车保留 ')" =~ ^1$ ]]; then
     if [[ "$PM_HOME" == "/etc/proxy-menu" && ! -L "$PM_HOME" ]]; then
       rm -rf "$PM_HOME"; ok "已全部卸载"
     else
@@ -1906,7 +1906,7 @@ system_tuning() { # 可选：BBR 分档调优 + fail2ban，选择权在用户
       ok "已恢复，重启后完全生效"
       return
     fi
-  elif [[ "$(ask '开启 BBR+fq 按内存分档调优？含缓冲/fastopen 等系统级参数，全系统 TCP 生效 [y/N] ')" =~ ^[Yy]$ ]]; then
+  elif [[ "$(ask '开启 BBR+fq 按内存分档调优？含缓冲/fastopen 等系统级参数，全系统 TCP 生效 [回车是/0否] ')" =~ ^[Yy]$ ]]; then
     modprobe tcp_bbr 2>/dev/null || true
     if ! sysctl -n net.ipv4.tcp_available_congestion_control 2>/dev/null | grep -qw bbr; then
       err "内核无 BBR 模块，无法开启"; return
@@ -1943,7 +1943,7 @@ EOF
   fi
 }
 fail2ban_setup() {
-  if [[ "$(ask '安装 fail2ban 保护 SSH？[y/N] ')" =~ ^[Yy]$ ]]; then
+  if [[ "$(ask '安装 fail2ban 保护 SSH？[回车是/0否] ')" =~ ^[Yy]$ ]]; then
     apt-get update -qq && apt-get install -y -qq fail2ban >/dev/null 2>&1 \
       && systemctl enable --now fail2ban >/dev/null 2>&1 \
       && ok "fail2ban 已启用" || err "fail2ban 安装失败"
@@ -1956,7 +1956,7 @@ relay_setup() { # 端口转发中转：多台落地，换端口区分
   if [[ -s "$file" ]]; then local i=0 lp li lport pr nm; while read -r lp li lport pr nm; do i=$((i+1)); printf '  %s%d)%s %s %s → %s:%s (%s)\n' "$c_yel" "$i" "$c_off" "${nm:-未命名}" "$lp" "$li" "$lport" "$pr"; done < "$file"; else echo "  （暂无）"; fi; echo
   local act; act="$(ask '1) 添加 2) 删除 3) 清空 [1] ')"; act="${act:-1}"
   if [[ "$act" == "3" ]]; then
-    [[ "$(ask '确认清空全部中转？[y/N] ')" =~ ^[Yy]$ ]] || return
+    [[ "$(ask '确认清空全部中转？输入1确认，回车取消 ')" =~ ^1$ ]] || return
     : > "$file"
   elif [[ "$act" == "2" ]]; then
     local lp; lp="$(ask '删哪个本地端口？ ')"
