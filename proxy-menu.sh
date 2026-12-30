@@ -1891,12 +1891,12 @@ show_header() { # 菜单顶部精简状态（3-4 行），详细看菜单 27
       line+="${PROTO_NAMES[$k]:-$k}:$(proto_get "$k" port)  "
     done
     echo "已装：$line"
-    local cc; cc="$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null)"
-    [[ -n "$(state_get '.sub_token')" ]] && echo "订阅：已开启（菜单26查看）" || echo "订阅：未开启（菜单26开启）"
-    if [[ -f /etc/sysctl.d/99-proxy-menu-bbr.conf ]]; then local buf; buf="$(grep -oE 'rmem_max=[0-9]+' /etc/sysctl.d/99-proxy-menu-bbr.conf | cut -d= -f2)"; echo "BBR：已开启（$cc，缓冲 $((buf/1048576))MB 档）"; else echo "BBR：未开启（当前 $cc，菜单28开启）"; fi
   else
     echo "尚未安装任何协议"
   fi
+  local cc; cc="$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null)"
+  [[ -n "$(state_get '.sub_token')" ]] && echo "订阅：已开启（菜单26查看）" || echo "订阅：未开启（菜单26开启）"
+  if [[ -f /etc/sysctl.d/99-proxy-menu-bbr.conf ]]; then local buf; buf="$(grep -oE 'rmem_max=[0-9]+' /etc/sysctl.d/99-proxy-menu-bbr.conf | cut -d= -f2)"; echo "BBR：已开启（$cc，缓冲 $((buf/1048576))MB 档）"; else echo "BBR：未开启（当前 $cc，菜单28开启）"; fi
 }
 pause_menu() { # 查看类操作后停住，方便复制
   [[ -t 0 ]] && read -r -p "按回车返回菜单..." _ || true
