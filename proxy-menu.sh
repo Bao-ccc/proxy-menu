@@ -1731,7 +1731,7 @@ restore_backup() {
   f="${files[$((10#$n-1))]}"
   local members; members="$(tar -tzf "$f" 2>/dev/null)" || { err "备份包损坏"; return 1; }
   grep -qx 'etc/proxy-menu/state.json' <<<"$members" || { err "备份包不含 state.json，拒绝恢复"; return 1; }
-  if grep -qvE '^etc/proxy-menu(/.*)?$' <<<"$members"; then err "备份包含 etc/proxy-menu 之外的文件，拒绝恢复"; return 1; fi
+  if grep -q '\.\.' <<<"$members" || grep -qvE '^etc/proxy-menu(/.*)?$' <<<"$members"; then err "备份包含 etc/proxy-menu 之外的文件，拒绝恢复"; return 1; fi
   if tar -tvzf "$f" 2>/dev/null | grep -qE '^[lhbcps]'; then err "备份包含链接/设备文件，拒绝恢复"; return 1; fi
   [[ "$(ask "确认恢复 $f（覆盖当前配置）？[y/N] ")" =~ ^[Yy]$ ]] || return 0
   backup_all || { err "恢复前备份当前配置失败，已取消恢复"; return 1; }
@@ -1743,7 +1743,7 @@ restore_backup() {
   if ! tar -xzf "$f" -C "$tmpd" || ! jq -e . "$tmpd/etc/proxy-menu/state.json" >/dev/null; then
     err "解包或 state.json 校验失败，未恢复，服务拉回"; rm -rf "$tmpd"; apply_all; return 1
   fi
-  cp -a "$tmpd/etc/proxy-menu/." "$PM_HOME/"; rm -rf "$tmpd"; chmod 700 "$PM_HOME"
+  find "$PM_HOME" -mindepth 1 -delete; cp -a "$tmpd/etc/proxy-menu/." "$PM_HOME/" || { err "恢复写入失败"; rm -rf "$tmpd"; return 1; }; rm -rf "$tmpd"; chmod 700 "$PM_HOME"
   if apply_all; then ok "已恢复并生效"; self_check; print_ports_list
   else err "恢复后生效失败，请看上面报错/菜单 32 日志"; return 1; fi
 }
@@ -1989,10 +1989,11 @@ relay_setup() { # 端口转发中转：多台落地，换端口区分
     echo "    masquerade"
     echo "  }"
     echo "}"
-  } > "$PM_HOME/relay.nft"
+  } > "$PM_HOME/relay.nft.tmp"
   sysctl -w net.ipv4.ip_forward=1 >/dev/null
   echo "net.ipv4.ip_forward=1" > /etc/sysctl.d/99-proxy-menu-forward.conf
-  if ! nft -c -f "$PM_HOME/relay.nft" 2>/dev/null; then err "nft 规则校验失败，未改动现有中转"; return; fi
+  if ! nft -c -f "$PM_HOME/relay.nft.tmp" 2>/dev/null; then err "nft 规则校验失败，未改动现有中转，请删掉刚加那行重试"; rm -f "$PM_HOME/relay.nft.tmp"; return; fi
+  mv "$PM_HOME/relay.nft.tmp" "$PM_HOME/relay.nft"
   nft delete table inet proxy_menu_relay 2>/dev/null || true
   if nft -f "$PM_HOME/relay.nft"; then ok "中转已生效"; else err "nft 加载失败"; return; fi
   cat > "$PM_SYSTEMD_DIR/proxy-menu-relay.service" <<EOF2
@@ -2110,7 +2111,11 @@ MENU
       23) update_cores ;; 24) backup_menu ;; 25) uninstall_all ;;
       26) setup_subscription; pause_menu ;; 27) show_status; pause_menu ;;
       28) system_tuning; pause_menu ;; 29) fail2ban_setup; pause_menu ;; 30) relay_setup; pause_menu ;; 31) self_update ;; 32) show_logs; pause_menu ;;
-      0) exit 0 ;;
+      0) if [[ -n "${PM_INSTALL:-}" ]]; then
+           local _k=(x vless_vision vless_xhttp vmess trojan shadowsocks socks http ssh shadowtls anytls hysteria2 tuic snell masque naive sudoku wireguard) _ok=1
+           for _n in $PM_INSTALL; do case "${_n,,}" in all|rec) ;; *) proto_exists "${_k[$_n]}" || _ok=0;; esac; done
+           [[ $_ok == 1 ]] && exit 0 || exit 1
+         fi; exit 0 ;;
       *) warn "选择无效：$one" ;;
     esac
     done
@@ -2144,6 +2149,7 @@ main() {
     menu) init_env
       if [[ -n "${PM_INSTALL:-}" ]]; then
         printf '%s
+        for n in $PM_INSTALL; do case "${n,,}" in all|rec) ;; [1-9]|1[0-7]) ;; *) echo "PM_INSTALL invalid: $n" >&2; exit 2;; esac; done
 
 
 0
