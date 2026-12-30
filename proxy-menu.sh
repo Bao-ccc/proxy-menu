@@ -24,11 +24,12 @@ SUDOKU_BIN="$PM_BIN_DIR/sudoku"
 # REALITY / ShadowTLS 伪装目标候选池（定版）。apple/icloud/microsoft 不进默认池：
 # 新版 Xray 对偷这些目标打印警告，称极易导致 IP 被封。手动填仍可装，只提醒不拦截。
 TARGET_POOL=(
-  www.samsung.com dl.google.com www.nvidia.com developer.nvidia.com
+  www.samsung.com www.nvidia.com developer.nvidia.com
   www.ti.com www.autodesk.com www.intel.com addons.mozilla.org
-  www.sony.co.jp www.softbank.jp www.hkt.com www.asus.com
+  www.sony.co.jp www.softbank.jp www.asus.com
   www.gigabyte.com www.lg.com www.dell.com www.hp.com
-  www.oracle.com www.ibm.com www.cisco.com www.vmware.com
+  www.oracle.com www.ibm.com www.cisco.com
+  www.mozilla.org www.booking.com www.kddi.com www.tsmc.com
 )
 
 # ---------- 输出 ----------
