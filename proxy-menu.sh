@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.3.2"
+SCRIPT_VERSION="0.3.3"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -34,7 +34,7 @@ TARGET_POOL=(
 
 # ---------- 输出 ----------
 if [[ -n "${NO_COLOR:-}" || ! -t 1 ]]; then
-  c_red=""; c_grn=""; c_yel=""; c_cyn=""; c_off=""
+  c_red=""; c_org=""; c_grn=""; c_yel=""; c_cyn=""; c_off=""
 else
   c_red=$'\033[31m'; c_org=$'\033[1;37m'; c_grn=$'\033[32m'; c_yel=$'\033[33m'; c_cyn=$'\033[1;36m'; c_off=$'\033[0m'
 fi
