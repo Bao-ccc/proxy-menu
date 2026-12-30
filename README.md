@@ -71,12 +71,12 @@ wget -qO proxy-menu.sh https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main
 ## 用法
 
 ```bash
-proxy-menu          # 进菜单
+pm          # 进菜单
 pm nodes    # 查看节点链接
-proxy-menu mihomo   # 查看 mihomo/Nikki 节点片段
-proxy-menu status   # 状态
-proxy-menu backup   # 备份配置（含密钥，存安全处）
-proxy-menu update   # 更新核心到最新版（先显示目标版本确认，失败回滚）
+pm mihomo   # 查看 mihomo/Nikki 节点片段
+pm status   # 状态
+pm backup   # 备份配置（含密钥，存安全处）
+pm update   # 更新核心到最新版（先显示目标版本确认，失败回滚）
 ```
 
 菜单里勾哪个协议装哪个，没勾的不下载、不开端口。再次运行进管理菜单，
