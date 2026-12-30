@@ -2020,9 +2020,9 @@ install_shortcut() {
 menu() {
   install_shortcut
   if [[ -z "$(installed_keys)" && -t 0 && -z "${PM_INSTALL:-}" && -z "${PM_WIZARD:-}" ]]; then
-    echo "第一次使用，选一种开始方式："
-    echo "  1) 推荐三件套（VLESS + Hysteria2 + AnyTLS，新手选这个）"
-    echo "  2) 自己挑协议  3) 从备份恢复  0) 进完整菜单"
+    echo "${c_cyn}第一次使用，选一种开始方式：${c_off}"
+    echo "  ${c_yel}1)${c_off} 推荐三件套（VLESS + Hysteria2 + AnyTLS，新手选这个）"
+    echo "  ${c_yel}2)${c_off} 自己挑协议  ${c_yel}3)${c_off} 从备份恢复  ${c_yel}0)${c_off} 进完整菜单"
     local w; w="$(ask '选择 [1] ')"; w="${w:-1}"
     case "$w" in
       1) PM_WIZARD=1; printf 'rec\n\n' | menu ;;
