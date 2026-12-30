@@ -132,7 +132,7 @@ refresh_public_ips() {
 port_in_use() { # port_in_use <tcp|udp> <端口>：系统监听或状态里已占用
   local proto="$1" port="$2"
   local flags="t"; [[ "$proto" == "udp" ]] && flags="u"; [[ "$proto" == "both" ]] && flags="tu"
-  if ss -ln"$flags" 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${port}$"; then
+  if ss -ln"$flags" 2>/dev/null | grep -qE "[:.]${port} "; then
     return 0
   fi
   # 保留端口：订阅、伪装站、acme、ShadowTLS 内层、Hy2 跳跃范围
@@ -1172,7 +1172,7 @@ self_check() {
   for k in $(installed_keys); do
     port="$(proto_get "$k" port)"; net="$(proto_get "$k" net)"
     flags="t"; [[ "$net" == "udp" ]] && flags="u"; [[ "$net" == "both" ]] && flags="tu"
-    if ss -ln"$flags" 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${port}$"; then
+    if ss -ln"$flags" 2>/dev/null | grep -qE "[:.]${port} "; then
       printf '  ✓ %s %s\n' "${PROTO_NAMES[$k]:-$k}" "$port"
     else
       printf '  %s✗ %s %s 未监听，去菜单 32 看日志%s\n' "$c_red" "${PROTO_NAMES[$k]:-$k}" "$port" "$c_off"
