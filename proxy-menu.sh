@@ -332,7 +332,7 @@ ensure_cert() {
   cert_ready && { info "使用已有证书（$(state_get '.domain')，到期 $(cert_expiry)）"; return 0; }
   echo "该协议需要证书。填一个已解析到本机的域名自动申请（Let's Encrypt，自动续期）；"
   echo "直接回车则用自签证书（客户端跳过验证）。代理域名建议与博客等主站分开。"
-  local domain; domain="$(ask '域名：')"
+  local domain="${PM_DOMAIN:-}"; [[ -z "$domain" ]] && domain="$(ask '域名：')"
   if [[ -z "$domain" ]]; then
     make_selfsigned "$(state_get '.public_ipv4')"; return 0
   fi
@@ -2026,7 +2026,7 @@ menu() {
     echo "  ${c_yel}2)${c_off} 自己挑协议  ${c_yel}3)${c_off} 从备份恢复  ${c_yel}0)${c_off} 进完整菜单"
     local w; w="$(ask '选择 [1] ')"; w="${w:-1}"
     case "$w" in
-      1) PM_WIZARD=1; printf 'rec\n\n' | menu ;;
+      1) echo '有域名吗？填已解析到本机的域名自动申请证书；没有直接回车，先自签能用。'; PM_DOMAIN="$(ask '域名（回车跳过）：')"; export PM_DOMAIN; PM_WIZARD=1; printf 'rec\n\n' | menu ;;
       3) restore_backup ;;
     esac
   fi
