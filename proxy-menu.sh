@@ -2011,7 +2011,24 @@ EOF2
   echo "提醒：云安全组放行本地端口；客户端链接改 IP 为本机、端口为本地端口即可"
 }
 
+install_shortcut() {
+  if [[ "$0" != "/usr/local/bin/proxy-menu" && -f "$0" ]]; then
+    cp "$0" /usr/local/bin/proxy-menu 2>/dev/null && chmod +x /usr/local/bin/proxy-menu && \
+      info "已装快捷命令：以后敲 proxy-menu 回菜单"
+  fi
+}
 menu() {
+  install_shortcut
+  if [[ -z "$(installed_keys)" && -t 0 && -z "${PM_INSTALL:-}" && -z "${PM_WIZARD:-}" ]]; then
+    echo "第一次使用，选一种开始方式："
+    echo "  1) 推荐三件套（VLESS + Hysteria2 + AnyTLS，新手选这个）"
+    echo "  2) 自己挑协议  3) 从备份恢复  0) 进完整菜单"
+    local w; w="$(ask '选择 [1] ')"; w="${w:-1}"
+    case "$w" in
+      1) printf 'rec\n\n\n' | PM_WIZARD=1 menu; return ;;
+      3) restore_backup ;;
+    esac
+  fi
   while true; do
     echo
     show_header
