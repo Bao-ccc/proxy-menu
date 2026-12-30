@@ -25,7 +25,7 @@ SUDOKU_BIN="$PM_BIN_DIR/sudoku"
 # 新版 Xray 对偷这些目标打印警告，称极易导致 IP 被封。手动填仍可装，只提醒不拦截。
 TARGET_POOL=(
   www.samsung.com dl.google.com www.nvidia.com developer.nvidia.com
-  www.ti.com slack.com www.autodesk.com www.intel.com addons.mozilla.org
+  www.ti.com www.autodesk.com www.intel.com addons.mozilla.org
   www.sony.co.jp www.softbank.jp www.hkt.com www.asus.com
   www.gigabyte.com www.lg.com
 )
