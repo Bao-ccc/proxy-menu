@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.2.7"
+SCRIPT_VERSION="0.2.8"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -36,7 +36,7 @@ TARGET_POOL=(
 if [[ -n "${NO_COLOR:-}" || ! -t 1 ]]; then
   c_red=""; c_grn=""; c_yel=""; c_cyn=""; c_off=""
 else
-  c_red=$'\033[31m'; c_org=$'\033[1;37m'; c_grn=$'\033[32m'; c_yel=$'\033[33m'; c_cyn=$'\033[36m'; c_off=$'\033[0m'
+  c_red=$'\033[31m'; c_org=$'\033[1;37m'; c_grn=$'\033[32m'; c_yel=$'\033[33m'; c_cyn=$'\033[1;36m'; c_off=$'\033[0m'
 fi
 info()  { printf '%s[*]%s %s\n' "$c_cyn" "$c_off" "$*"; }
 ok()    { printf '%s[✓]%s %s\n' "$c_grn" "$c_off" "$*"; }
@@ -1625,7 +1625,7 @@ show_status() {
   echo "proxy-menu v$SCRIPT_VERSION  已装 Xray：$xv  已装 sing-box：$sv"
   [[ -n "$XRAY_VERSION$SINGBOX_VERSION" ]] && \
     echo "目标版本（自动追最新）：Xray v$XRAY_VERSION / sing-box v$SINGBOX_VERSION"
-  echo "公网 IPv4：$(state_get '.public_ipv4')  IPv6：$(state_get '.public_ipv6')"
+  echo "${c_cyn}公网 IPv4：$(state_get '.public_ipv4')  IPv6：$(state_get '.public_ipv6')"
   echo "证书：$(state_get '.cert_mode') $(state_get '.domain') 到期 $(cert_expiry)"
   # 证书剩余天数
   if cert_ready; then
@@ -1638,7 +1638,7 @@ show_status() {
     fi
   fi
   local k
-  if [[ -z "$(installed_keys)" ]]; then echo "尚未安装任何协议"; return; fi
+  if [[ -z "$(installed_keys)" ]]; then echo "${c_cyn}尚未安装任何协议${c_off}"; return; fi
   echo "协议与端口监听："
   for k in $(installed_keys); do
     local net port listen="?"
@@ -1883,20 +1883,20 @@ show_header() { # 菜单顶部精简状态（3-4 行），详细看菜单 27
   local ip4 ip6 dom
   ip4="$(state_get '.public_ipv4')"; ip6="$(state_get '.public_ipv6')"
   dom="$(state_get '.domain')"
-  echo "公网 ${ip4:-?}${ip6:+ / $ip6}${dom:+  域名 $dom}"
+  echo "${c_cyn}公网 ${ip4:-?}${ip6:+ / $ip6}${dom:+  域名 $dom}${c_off}"
   local keys; keys="$(installed_keys)"
   if [[ -n "$keys" ]]; then
     local line="" k
     for k in $keys; do
       line+="${PROTO_NAMES[$k]:-$k}:$(proto_get "$k" port)  "
     done
-    echo "已装：$line"
+    echo "${c_cyn}已装：$line${c_off}"
   else
-    echo "尚未安装任何协议"
+    echo "${c_cyn}尚未安装任何协议${c_off}"
   fi
   local cc; cc="$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null)"
-  [[ -n "$(state_get '.sub_token')" ]] && echo "${c_grn}●${c_off} 订阅：已开启（菜单26查看）" || echo "○ 订阅：未开启（菜单26开启）"
-  if [[ -f /etc/sysctl.d/99-proxy-menu-bbr.conf ]]; then local buf; buf="$(grep -oE 'rmem_max=[0-9]+' /etc/sysctl.d/99-proxy-menu-bbr.conf | cut -d= -f2)"; echo "${c_grn}●${c_off} BBR：已开启（$cc，缓冲 $((buf/1048576))MB 档）"; else echo "○ BBR：未开启（当前 $cc，菜单28开启）"; fi
+  [[ -n "$(state_get '.sub_token')" ]] && echo "${c_cyn}● 订阅：已开启（菜单26查看）${c_off}" || echo "${c_cyn}○ 订阅：未开启（菜单26开启）${c_off}"
+  if [[ -f /etc/sysctl.d/99-proxy-menu-bbr.conf ]]; then local buf; buf="$(grep -oE 'rmem_max=[0-9]+' /etc/sysctl.d/99-proxy-menu-bbr.conf | cut -d= -f2)"; echo "${c_cyn}● BBR：已开启（$cc，缓冲 $((buf/1048576))MB 档）${c_off}"; else echo "${c_cyn}○ BBR：未开启（当前 $cc，菜单28开启）${c_off}"; fi
 }
 pause_menu() { # 查看类操作后停住，方便复制
   [[ -t 0 ]] && read -r -p "按回车返回菜单..." _ || true
