@@ -72,7 +72,7 @@ wget -qO proxy-menu.sh https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main
 
 ```bash
 proxy-menu          # 进菜单
-proxy-menu nodes    # 查看节点链接
+pm nodes    # 查看节点链接
 proxy-menu mihomo   # 查看 mihomo/Nikki 节点片段
 proxy-menu status   # 状态
 proxy-menu backup   # 备份配置（含密钥，存安全处）
