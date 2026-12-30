@@ -516,7 +516,7 @@ EOF
     fi
     ok "已放行本机端口（nft 表 proxy_menu）"
   fi
-  warn "云厂商安全组脚本管不了：请在后台放行 TCP ${tcp_ports:-无} / UDP ${udp_ports:-无}"
+  local hop2; hop2="$(state_get '.protocols.hysteria2.hop')"; [[ -n "$hop2" ]] && udp_ports="${udp_ports:+$udp_ports,}$hop2"; warn "云厂商安全组脚本管不了：请在后台放行 TCP ${tcp_ports:-无} / UDP ${udp_ports:-无}"
 }
 
 # ---------- systemd 服务 ----------
@@ -1166,7 +1166,7 @@ insecure_flag() { [[ "$(state_get '.cert_insecure')" == "true" ]] && printf '1' 
 self_check() {
   echo "装完自测（服务端监听）："
   local hop; hop="$(state_get '.protocols.hysteria2.hop')"
-  if [[ -n "$hop" ]]; then nft list table inet proxy_menu_hop >/dev/null 2>&1 && echo "  ✓ Hy2跳跃表 $hop" || echo "  ✗ Hy2跳跃表不在，去菜单33"; fi
+  if [[ -n "$hop" ]]; then local hopout; hopout="$(nft list table inet proxy_menu_hop 2>/dev/null)"; if [[ "$hopout" == *"$hop"* && "$hopout" == *"redirect to :$(proto_get hysteria2 port)"* ]]; then echo "  ✓ Hy2跳跃规则 $hop"; else echo "  ✗ Hy2跳跃规则不在，去菜单33"; fi; fi
   local k port net flags
   for k in $(installed_keys); do
     port="$(proto_get "$k" port)"; net="$(proto_get "$k" net)"
