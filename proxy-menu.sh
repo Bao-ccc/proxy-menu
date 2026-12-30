@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.2.6"
+SCRIPT_VERSION="0.2.7"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -1895,8 +1895,8 @@ show_header() { # 菜单顶部精简状态（3-4 行），详细看菜单 27
     echo "尚未安装任何协议"
   fi
   local cc; cc="$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null)"
-  [[ -n "$(state_get '.sub_token')" ]] && echo "订阅：已开启（菜单26查看）" || echo "订阅：未开启（菜单26开启）"
-  if [[ -f /etc/sysctl.d/99-proxy-menu-bbr.conf ]]; then local buf; buf="$(grep -oE 'rmem_max=[0-9]+' /etc/sysctl.d/99-proxy-menu-bbr.conf | cut -d= -f2)"; echo "BBR：已开启（$cc，缓冲 $((buf/1048576))MB 档）"; else echo "BBR：未开启（当前 $cc，菜单28开启）"; fi
+  [[ -n "$(state_get '.sub_token')" ]] && echo "${c_grn}●${c_off} 订阅：已开启（菜单26查看）" || echo "○ 订阅：未开启（菜单26开启）"
+  if [[ -f /etc/sysctl.d/99-proxy-menu-bbr.conf ]]; then local buf; buf="$(grep -oE 'rmem_max=[0-9]+' /etc/sysctl.d/99-proxy-menu-bbr.conf | cut -d= -f2)"; echo "${c_grn}●${c_off} BBR：已开启（$cc，缓冲 $((buf/1048576))MB 档）"; else echo "○ BBR：未开启（当前 $cc，菜单28开启）"; fi
 }
 pause_menu() { # 查看类操作后停住，方便复制
   [[ -t 0 ]] && read -r -p "按回车返回菜单..." _ || true
@@ -2075,7 +2075,7 @@ ${c_grn}└───────────────────────
 ${c_cyn}┌─[ ⚙️ 管理选项 / Management ]─────────────────────────────────┐${c_off}
 ${c_cyn}│${c_off} ${c_yel}[18]${c_off} 查看节点       ${c_yel}[19]${c_off} mihomo 片段    ${c_yel}[20]${c_off} 删除协议        ${c_cyn}│${c_off}
 ${c_cyn}│${c_off} ${c_yel}[21]${c_off} 改端口         ${c_yel}[22]${c_off} 换伪装目标     ${c_yel}[23]${c_off} 更新核心        ${c_cyn}│${c_off}
-${c_cyn}│${c_off} ${c_yel}[24]${c_off} 备份配置       ${c_yel}[25]${c_off} 卸载           ${c_yel}[26]${c_off} 订阅地址        ${c_cyn}│${c_off}
+${c_cyn}│${c_off} ${c_yel}[24]${c_off} 备份配置       ${c_red}[25] 卸载!${c_off}           ${c_yel}[26]${c_off} 订阅地址        ${c_cyn}│${c_off}
 ${c_cyn}│${c_off} ${c_yel}[27]${c_off} 状态检查       ${c_yel}[28]${c_off} BBR 调优       ${c_yel}[29]${c_off} fail2ban        ${c_cyn}│${c_off}
 ${c_cyn}│${c_off} ${c_yel}[30]${c_off} 中转转发       ${c_yel}[31]${c_off} 更新脚本       ${c_yel}[32]${c_off} 看日志          ${c_cyn}│${c_off}
 ${c_cyn}│${c_off} ${c_yel}[33]${c_off} 重启服务                                                   ${c_cyn}│${c_off}
