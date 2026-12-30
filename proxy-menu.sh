@@ -935,7 +935,7 @@ EOF
 }
 
 # ---------- 添加协议（第一批） ----------
-already() { proto_exists "$1" && { warn "$2 已安装（端口 $(proto_get "$1" port)），先在菜单删除再重装"; return 0; }; return 1; }
+already() { proto_exists "$1" && { warn "$2 已安装（端口 $(proto_get "$1" port)）：看链接菜单18 · 改端口21 · 删除20 · 重装先删再装"; return 0; }; return 1; }
 
 add_vless() { # add_vless vision|xhttp
   local kind="$1" key="vless_$1" name="VLESS-REALITY-$1"
@@ -1956,7 +1956,7 @@ relay_setup() { # 端口转发中转：多台落地，换端口区分
     local lp rip rp proto
     lp="$(ask '本地端口（回车随机）： ')"; [[ -z "$lp" ]] && lp=$((RANDOM%55535+10000))
     rip="$(ask '落地 IP（仅 IPv4）： ')"; rp="$(ask '落地端口： ')"
-    proto="$(ask '协议 tcp/udp/both [both] ')"; proto="${proto:-both}"
+    proto="$(ask '协议：1)仅TCP 2)仅UDP 3)都要 [3] ')"; case "${proto:-3}" in 1|tcp) proto=tcp;; 2|udp) proto=udp;; 3|both) proto=both;; *) proto=invalid;; esac
     if ! [[ "$lp" =~ ^[0-9]+$ && "$rp" =~ ^[0-9]+$ ]]; then err "端口无效，未添加"; return; fi
     lp=$((10#$lp)); rp=$((10#$rp))
     if (( lp<1 || lp>65535 || rp<1 || rp>65535 )); then err "端口无效，未添加"; return; fi
@@ -2082,12 +2082,12 @@ ${c_yel}-- 管理 --${c_off}
   26) 订阅地址          27) 状态检查
   28) BBR 调优        29) fail2ban
   30) 中转转发        31) 更新脚本
-  32) 看日志
+  32) 看日志            33) 重启服务
 
   0) 退出   多选：编号空格隔开，如 1 11 16；all=一键全装 · rec=推荐三件套
 MENU
     fi
-    local choice; read -r -p '选择 [ 0 - 32 / all ]: ' choice || exit 0
+    local choice; read -r -p '选择 [ 0 - 33 / all ]: ' choice || exit 0
     choice="${choice//,/ }"
     if [[ "${choice,,}" == "rec" || "$choice" == "推荐" ]]; then choice="1 11 10"; fi
     if [[ "${choice,,}" == "all" || "${choice,,}" == "a" || "$choice" == "全部" ]]; then
@@ -2127,7 +2127,7 @@ MENU
       20) remove_proto ;; 21) change_port ;; 22) change_target ;;
       23) update_cores ;; 24) backup_menu ;; 25) uninstall_all ;;
       26) setup_subscription; pause_menu ;; 27) show_status; pause_menu ;;
-      28) system_tuning; pause_menu ;; 29) fail2ban_setup; pause_menu ;; 30) relay_setup; pause_menu ;; 31) self_update ;; 32) show_logs; pause_menu ;;
+      28) system_tuning; pause_menu ;; 29) fail2ban_setup; pause_menu ;; 30) relay_setup; pause_menu ;; 31) self_update ;; 32) show_logs; pause_menu ;; 33) apply_all && ok '服务已重启'; pause_menu ;;
       0) if [[ -n "${PM_INSTALL:-}" ]]; then
            local _k=(x vless_vision vless_xhttp vmess trojan shadowsocks socks http ssh shadowtls anytls hysteria2 tuic snell masque naive sudoku wireguard) _ok=1
            for _n in $PM_INSTALL; do case "${_n,,}" in all|rec) ;; *) proto_exists "${_k[$_n]}" || _ok=0;; esac; done
