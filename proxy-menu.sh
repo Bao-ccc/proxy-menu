@@ -2033,6 +2033,12 @@ install_shortcut() {
   fi
 }
 menu() {
+  local _vf="$PM_HOME/.latest_version" _now; _now=$(date +%s)
+  if [[ ! -f "$_vf" ]] || (( _now - $(stat -c %Y "$_vf" 2>/dev/null || echo 0) > 86400 )); then
+    ( curl -fsSL --max-time 5 https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main/proxy-menu.sh 2>/dev/null | grep -oE 'SCRIPT_VERSION="[0-9.]+"' | head -1 | cut -d'"' -f2 >"$_vf.tmp" && mv "$_vf.tmp" "$_vf" ) >/dev/null 2>&1 &
+  fi
+  local _lv; _lv="$(cat "$_vf" 2>/dev/null)"
+  [[ -n "$_lv" && "$_lv" != "$SCRIPT_VERSION" ]] && echo "有新版脚本 v$_lv（当前 v$SCRIPT_VERSION），菜单31更新"
   install_shortcut; [[ -f /usr/local/bin/proxy-menu ]] && ln -sf /usr/local/bin/proxy-menu /usr/local/bin/pm 2>/dev/null
   if [[ -z "$(installed_keys)" && -t 0 && -z "${PM_INSTALL:-}" && -z "${PM_WIZARD:-}" ]]; then
     echo "${c_cyn}第一次使用，选一种开始方式：${c_off}"
