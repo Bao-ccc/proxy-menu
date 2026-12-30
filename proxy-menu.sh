@@ -1771,7 +1771,7 @@ show_logs() {
   for x in "${svcs[@]}"; do echo "  $i) proxy-menu-$x"; i=$((i+1)); done
   echo "  $i) wg-quick@pm-wg0"
   local n; n="$(ask '看哪个日志编号？ ')"
-  [[ "$n" =~ ^[0-9]+$ ]] || return
+  [[ "$n" =~ ^[0-9]+$ ]] || { warn "编号无效"; return; }
   if (( 10#$n>=1 && 10#$n<=${#svcs[@]} )); then journalctl -u "proxy-menu-${svcs[$((10#$n-1))]}" -n 50 --no-pager
   elif (( 10#$n==${#svcs[@]}+1 )); then journalctl -u wg-quick@pm-wg0 -n 50 --no-pager; fi
 }
@@ -2025,7 +2025,7 @@ menu() {
     echo "  2) 自己挑协议  3) 从备份恢复  0) 进完整菜单"
     local w; w="$(ask '选择 [1] ')"; w="${w:-1}"
     case "$w" in
-      1) printf 'rec\n\n\n' | PM_WIZARD=1 menu; return ;;
+      1) PM_WIZARD=1; printf 'rec\n\n' | menu ;;
       3) restore_backup ;;
     esac
   fi
@@ -2033,7 +2033,7 @@ menu() {
     echo
     show_header
     echo
-    local cols; cols="$(tput cols 2>/dev/null || echo 80)"
+    local cols; cols="$(tput cols 2>/dev/null || echo 60)"
     if [[ "$cols" -ge 65 ]]; then
       cat <<MENU
 ${c_cyn}┌──────────────────────────────────────────────────────────────┐${c_off}
@@ -2054,7 +2054,7 @@ ${c_cyn}│${c_off} ${c_yel}[18]${c_off} 查看节点       ${c_yel}[19]${c_off}
 ${c_cyn}│${c_off} ${c_yel}[21]${c_off} 改端口         ${c_yel}[22]${c_off} 换伪装目标     ${c_yel}[23]${c_off} 更新核心        ${c_cyn}│${c_off}
 ${c_cyn}│${c_off} ${c_yel}[24]${c_off} 备份配置       ${c_yel}[25]${c_off} 卸载           ${c_yel}[26]${c_off} 订阅地址        ${c_cyn}│${c_off}
 ${c_cyn}│${c_off} ${c_yel}[27]${c_off} 状态检查       ${c_yel}[28]${c_off} BBR 调优       ${c_yel}[29]${c_off} fail2ban        ${c_cyn}│${c_off}
-${c_cyn}│${c_off} ${c_yel}[30]${c_off} 中转转发       ${c_yel}[31]${c_off} 更新脚本       ${c_yel}[32]${c_off} 看日志          ${c_cyn}│${c_off}
+${c_cyn}│${c_off} ${c_yel}[30]${c_off} 中转转发       ${c_yel}[31]${c_off} 更新脚本       ${c_yel}[32]${c_off} 看日志       ${c_yel}[33]${c_off} 重启服务${c_cyn}│${c_off}
 ${c_cyn}└──────────────────────────────────────────────────────────────┘${c_off}
 
 ${c_yel}┌─[ 💡 操作说明 / Instructions ]───────────────────────────────┐${c_off}
@@ -2087,7 +2087,7 @@ ${c_yel}-- 管理 --${c_off}
   0) 退出   多选：编号空格隔开，如 1 11 16；all=一键全装 · rec=推荐三件套
 MENU
     fi
-    local choice; read -r -p '选择 [ 0 - 33 / all ]: ' choice || exit 0
+    local choice; read -r -p '选择 [ 0 - 33 / all ]: ' choice || { [[ -n "${PM_WIZARD:-}" ]] && return 0; exit 0; }
     choice="${choice//,/ }"
     if [[ "${choice,,}" == "rec" || "$choice" == "推荐" ]]; then choice="1 11 10"; fi
     if [[ "${choice,,}" == "all" || "${choice,,}" == "a" || "$choice" == "全部" ]]; then
@@ -2125,7 +2125,7 @@ MENU
       15) add_naive ;; 16) add_sudoku ;; 17) add_wireguard ;;
       18) show_nodes_pick; pause_menu ;; 19) show_mihomo; pause_menu ;;
       20) remove_proto ;; 21) change_port ;; 22) change_target ;;
-      23) update_cores ;; 24) backup_menu ;; 25) uninstall_all ;;
+      23) update_cores ;; 24) backup_menu ;; 25) uninstall_all; echo '下次敲 proxy-menu 回来'; exit 0 ;;
       26) setup_subscription; pause_menu ;; 27) show_status; pause_menu ;;
       28) system_tuning; pause_menu ;; 29) fail2ban_setup; pause_menu ;; 30) relay_setup; pause_menu ;; 31) self_update ;; 32) show_logs; pause_menu ;; 33) apply_all && ok '服务已重启'; pause_menu ;;
       0) if [[ -n "${PM_INSTALL:-}" ]]; then
