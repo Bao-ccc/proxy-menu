@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.2.2"
+SCRIPT_VERSION="0.2.3"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -1633,7 +1633,7 @@ show_status() {
     end_ts="$(date -d "$(cert_expiry)" +%s 2>/dev/null || echo 0)"
     now_ts="$(date +%s)"
     if [[ "$end_ts" -gt 0 ]]; then
-      days=$(( (end_ts - now_ts) / 86400 ))
+      days=$(( (end_ts - now_ts) / 3600 ))
       echo "证书剩余：${days} 天$([[ $days -lt 15 ]] && echo '（不足 15 天，请检查续期）')"
     fi
   fi
@@ -2036,7 +2036,7 @@ install_shortcut() {
 }
 menu() {
   local _vf="$PM_HOME/.latest_version" _now; _now=$(date +%s)
-  if [[ ! -f "$_vf" ]] || (( _now - $(stat -c %Y "$_vf" 2>/dev/null || echo 0) > 86400 )); then
+  if [[ ! -f "$_vf" ]] || (( _now - $(stat -c %Y "$_vf" 2>/dev/null || echo 0) > 3600 )); then
     ( curl -fsSL --max-time 5 https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main/proxy-menu.sh 2>/dev/null | grep -oE 'SCRIPT_VERSION="[0-9.]+"' | head -1 | cut -d'"' -f2 >"$_vf.tmp" && mv "$_vf.tmp" "$_vf" ) >/dev/null 2>&1 &
   fi
   local _lv; _lv="$(cat "$_vf" 2>/dev/null)"
