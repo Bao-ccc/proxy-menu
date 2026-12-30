@@ -106,7 +106,7 @@ install_deps() {
   command -v qrencode >/dev/null 2>&1 || need+=(qrencode)
   [[ ${#need[@]} -eq 0 ]] && return 0
   info "安装依赖：${need[*]}"
-  apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+  apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq >/dev/null 2>&1 \
     curl jq openssl unzip tar iproute2 nftables wireguard-tools socat qrencode ca-certificates python3 openssh-server
 }
 
@@ -357,7 +357,7 @@ github_digest() { # github_digest <repo> <tag> <资产名>
 }
 download_verified() { # download_verified <url> <repo> <tag> <资产名> <输出文件>
   local url="$1" repo="$2" tag="$3" name="$4" out="$5" digest actual
-  curl -fL --max-time 300 -o "$out" "$url" || { err "下载失败 $url"; return 1; }
+  curl -fsSL --max-time 300 -o "$out" "$url" || { err "下载失败 $url"; return 1; }
   digest="$(github_digest "$repo" "$tag" "$name")"
   if [[ -n "$digest" ]]; then
     actual="$(sha256sum "$out" | awk '{print $1}')"
@@ -2071,7 +2071,7 @@ ${c_cyn}│${c_off} ${c_yel}[33]${c_off} 重启服务                           
 ${c_cyn}└──────────────────────────────────────────────────────────────┘${c_off}
 
 ${c_yel}┌─[ 💡 操作说明 / Instructions ]───────────────────────────────┐${c_off}
-${c_yel}│${c_off} ${c_yel}[0]${c_off} 退出 · 多选编号空格隔开 · all=全装 · rec=推荐三件套          ${c_yel}│${c_off}
+${c_yel}│${c_off} ${c_yel}[0]${c_off} 退出 · 多选编号空格隔开 · all=全装 · rec=推荐三件套★          ${c_yel}│${c_off}
 ${c_yel}└──────────────────────────────────────────────────────────────┘${c_off}
 MENU
     else
@@ -2097,7 +2097,7 @@ ${c_yel}-- 管理 --${c_off}
   30) 中转转发        31) 更新脚本
   32) 看日志            33) 重启服务
 
-  0) 退出   多选：编号空格隔开，如 1 11 16；all=一键全装 · rec=推荐三件套
+  0) 退出   多选：编号空格隔开，如 1 11 16；all=一键全装 · rec=推荐三件套★
 MENU
     fi
     local choice; read -r -p '选择 [ 0 - 33 / all ]: ' choice || { [[ -n "${PM_WIZARD:-}" ]] && return 0; exit 0; }
@@ -2145,7 +2145,7 @@ MENU
            local _k=(x vless_vision vless_xhttp vmess trojan shadowsocks socks http ssh shadowtls anytls hysteria2 tuic snell masque naive sudoku wireguard) _ok=1
            for _n in $PM_INSTALL; do case "${_n,,}" in all|rec) ;; *) proto_exists "${_k[$_n]}" || _ok=0;; esac; done
            [[ $_ok == 1 ]] && exit 0 || exit 1
-         fi; exit 0 ;;
+         fi; echo '下次敲 proxy-menu 回来'; exit 0 ;;
       *) warn "选择无效：$one" ;;
     esac
     done
