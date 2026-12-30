@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.2.3"
+SCRIPT_VERSION="0.2.4"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -36,7 +36,7 @@ TARGET_POOL=(
 if [[ -n "${NO_COLOR:-}" || ! -t 1 ]]; then
   c_red=""; c_grn=""; c_yel=""; c_cyn=""; c_off=""
 else
-  c_red=$'\033[31m'; c_grn=$'\033[32m'; c_yel=$'\033[33m'; c_cyn=$'\033[36m'; c_off=$'\033[0m'
+  c_red=$'\033[31m'; c_org=$'\033[38;5;208m'; c_grn=$'\033[32m'; c_yel=$'\033[33m'; c_cyn=$'\033[36m'; c_off=$'\033[0m'
 fi
 info()  { printf '%s[*]%s %s\n' "$c_cyn" "$c_off" "$*"; }
 ok()    { printf '%s[✓]%s %s\n' "$c_grn" "$c_off" "$*"; }
@@ -2064,12 +2064,12 @@ ${c_cyn}│${c_off}        🚀 PROXY-MENU · 节点及协议管理面板       
 ${c_cyn}└──────────────────────────────────────────────────────────────┘${c_off}
 
 ${c_grn}┌─[ 📦 添加协议 / Protocols ]──────────────────────────────────┐${c_off}
-${c_grn}│${c_off} ${c_yel}[01]${c_off} $(proto_exists vless_vision && printf '%s' "$c_grn")VLESS-Vision${c_off}   ${c_yel}[02]${c_off} $(proto_exists vless_xhttp && printf '%s' "$c_grn")VLESS-XHTTP${c_off}    ${c_yel}[03]${c_off} $(proto_exists vmess && printf '%s' "$c_grn")VMess${c_off}           ${c_grn}│${c_off}
-${c_grn}│${c_off} ${c_yel}[04]${c_off} $(proto_exists trojan && printf '%s' "$c_grn")Trojan${c_off}         ${c_yel}[05]${c_off} $(proto_exists shadowsocks && printf '%s' "$c_grn")Shadowsocks${c_off}    ${c_yel}[06]${c_off} $(proto_exists socks && printf '%s' "$c_grn")SOCKS${c_off}           ${c_grn}│${c_off}
-${c_grn}│${c_off} ${c_yel}[07]${c_off} $(proto_exists http && printf '%s' "$c_grn")HTTP${c_off}           ${c_yel}[08]${c_off} $(proto_exists ssh && printf '%s' "$c_grn")SSH${c_off}            ${c_yel}[09]${c_off} $(proto_exists shadowtls && printf '%s' "$c_grn")ShadowTLS${c_off}       ${c_grn}│${c_off}
-${c_grn}│${c_off} ${c_yel}[10]${c_off} $(proto_exists anytls && printf '%s' "$c_grn")AnyTLS${c_off}         ${c_yel}[11]${c_off} $(proto_exists hysteria2 && printf '%s' "$c_grn")Hysteria2${c_off}      ${c_yel}[12]${c_off} $(proto_exists tuic && printf '%s' "$c_grn")TUIC${c_off}            ${c_grn}│${c_off}
-${c_grn}│${c_off} ${c_yel}[13]${c_off} $(proto_exists snell && printf '%s' "$c_grn")Snell${c_off}          ${c_yel}[14]${c_off} $(proto_exists masque && printf '%s' "$c_grn")MASQUE${c_off}         ${c_yel}[15]${c_off} $(proto_exists naive && printf '%s' "$c_grn")Naive${c_off}           ${c_grn}│${c_off}
-${c_grn}│${c_off} ${c_yel}[16]${c_off} $(proto_exists sudoku && printf '%s' "$c_grn")Sudoku v2${c_off}      ${c_yel}[17]${c_off} $(proto_exists wireguard && printf '%s' "$c_grn")WireGuard${c_off}                           ${c_grn}│${c_off}
+${c_grn}│${c_off} ${c_yel}[01]${c_off} $(proto_exists vless_vision && printf '%s✓' \"$c_org\")VLESS-Vision${c_off}   ${c_yel}[02]${c_off} $(proto_exists vless_xhttp && printf '%s✓' \"$c_org\")VLESS-XHTTP${c_off}    ${c_yel}[03]${c_off} $(proto_exists vmess && printf '%s✓' \"$c_org\")VMess${c_off}           ${c_grn}│${c_off}
+${c_grn}│${c_off} ${c_yel}[04]${c_off} $(proto_exists trojan && printf '%s✓' \"$c_org\")Trojan${c_off}         ${c_yel}[05]${c_off} $(proto_exists shadowsocks && printf '%s✓' \"$c_org\")Shadowsocks${c_off}    ${c_yel}[06]${c_off} $(proto_exists socks && printf '%s✓' \"$c_org\")SOCKS${c_off}           ${c_grn}│${c_off}
+${c_grn}│${c_off} ${c_yel}[07]${c_off} $(proto_exists http && printf '%s✓' \"$c_org\")HTTP${c_off}           ${c_yel}[08]${c_off} $(proto_exists ssh && printf '%s✓' \"$c_org\")SSH${c_off}            ${c_yel}[09]${c_off} $(proto_exists shadowtls && printf '%s✓' \"$c_org\")ShadowTLS${c_off}       ${c_grn}│${c_off}
+${c_grn}│${c_off} ${c_yel}[10]${c_off} $(proto_exists anytls && printf '%s✓' \"$c_org\")AnyTLS${c_off}         ${c_yel}[11]${c_off} $(proto_exists hysteria2 && printf '%s✓' \"$c_org\")Hysteria2${c_off}      ${c_yel}[12]${c_off} $(proto_exists tuic && printf '%s✓' \"$c_org\")TUIC${c_off}            ${c_grn}│${c_off}
+${c_grn}│${c_off} ${c_yel}[13]${c_off} $(proto_exists snell && printf '%s✓' \"$c_org\")Snell${c_off}          ${c_yel}[14]${c_off} $(proto_exists masque && printf '%s✓' \"$c_org\")MASQUE${c_off}         ${c_yel}[15]${c_off} $(proto_exists naive && printf '%s✓' \"$c_org\")Naive${c_off}           ${c_grn}│${c_off}
+${c_grn}│${c_off} ${c_yel}[16]${c_off} $(proto_exists sudoku && printf '%s✓' \"$c_org\")Sudoku v2${c_off}      ${c_yel}[17]${c_off} $(proto_exists wireguard && printf '%s✓' \"$c_org\")WireGuard${c_off}                           ${c_grn}│${c_off}
 ${c_grn}└──────────────────────────────────────────────────────────────┘${c_off}
 
 ${c_cyn}┌─[ ⚙️ 管理选项 / Management ]─────────────────────────────────┐${c_off}
