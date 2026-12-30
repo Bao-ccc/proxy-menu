@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.2.1"
+SCRIPT_VERSION="0.2.2"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -2030,7 +2030,7 @@ EOF2
 
 install_shortcut() {
   if [[ "$0" != "/usr/local/bin/proxy-menu" && -f "$0" ]]; then
-    if [[ ! -f /usr/local/bin/proxy-menu ]] || ! grep -q "SCRIPT_VERSION=\"$SCRIPT_VERSION\"" /usr/local/bin/proxy-menu; then cp "$0" /usr/local/bin/proxy-menu 2>/dev/null && chmod +x /usr/local/bin/proxy-menu && \
+    if ! cmp -s "$0" /usr/local/bin/proxy-menu; then cp "$0" /usr/local/bin/proxy-menu 2>/dev/null && chmod +x /usr/local/bin/proxy-menu && \
       ln -sf /usr/local/bin/proxy-menu /usr/local/bin/pm 2>/dev/null; info "已装快捷命令：以后敲 pm 回菜单"; fi
   fi
 }
