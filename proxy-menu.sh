@@ -429,13 +429,13 @@ apply_firewall() {
     nft delete table inet proxy_menu_hop 2>/dev/null || true
     nft add table inet proxy_menu_hop
     nft add chain inet proxy_menu_hop prerouting '{ type nat hook prerouting priority -100; }'
-    nft add rule inet proxy_menu_hop prerouting udp dport "$hop" redirect to ":$hyport" || warn "端口跳跃规则加载失败"
+    nft add rule inet proxy_menu_hop prerouting udp dport "$hop" counter redirect to ":$hyport" || warn "端口跳跃规则加载失败"
     # 持久化：独立 hop.nft + 服务加载，不依赖 ufw/nft 分支
     cat >"$PM_HOME/hop.nft" <<EOF2
 table inet proxy_menu_hop {
   chain prerouting {
     type nat hook prerouting priority -100;
-    udp dport $hop redirect to :$hyport
+    udp dport $hop counter redirect to :$hyport
   }
 }
 EOF2
@@ -1165,6 +1165,8 @@ insecure_flag() { [[ "$(state_get '.cert_insecure')" == "true" ]] && printf '1' 
 
 self_check() {
   echo "装完自测（服务端监听）："
+  local hop; hop="$(state_get '.protocols.hysteria2.hop')"
+  if [[ -n "$hop" ]]; then nft list table inet proxy_menu_hop >/dev/null 2>&1 && echo "  ✓ Hy2跳跃表 $hop" || echo "  ✗ Hy2跳跃表不在，去菜单33"; fi
   local k port net flags
   for k in $(installed_keys); do
     port="$(proto_get "$k" port)"; net="$(proto_get "$k" net)"
@@ -1183,6 +1185,7 @@ print_ports_list() {
     printf '  %s %s/%s\n' "${PROTO_NAMES[$k]:-$k}" "$(proto_get "$k" net)" "$(proto_get "$k" port)"
   done
   local sp; sp="$(state_get '.sub_port')"; [[ -n "$sp" ]] && echo "  订阅 tcp/$sp"
+  local hop; hop="$(state_get '.protocols.hysteria2.hop')"; [[ -n "$hop" ]] && echo "  Hy2跳跃 udp/$hop"
 }
 show_nodes() {
   local host v4 v6 ins mn; host="$(node_host)"; v4="$(state_get '.public_ipv4')"
