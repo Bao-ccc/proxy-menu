@@ -429,13 +429,13 @@ apply_firewall() {
     nft delete table inet proxy_menu_hop 2>/dev/null || true
     nft add table inet proxy_menu_hop
     nft add chain inet proxy_menu_hop prerouting '{ type nat hook prerouting priority -100; }'
-    nft add rule inet proxy_menu_hop prerouting udp dport "${hop/-/:}" redirect to ":$hyport"
+    nft add rule inet proxy_menu_hop prerouting udp dport "$hop" redirect to ":$hyport" || warn "端口跳跃规则加载失败"
     # 持久化：独立 hop.nft + 服务加载，不依赖 ufw/nft 分支
     cat >"$PM_HOME/hop.nft" <<EOF2
 table inet proxy_menu_hop {
   chain prerouting {
     type nat hook prerouting priority -100;
-    udp dport ${hop/-/:} redirect to :$hyport
+    udp dport $hop redirect to :$hyport
   }
 }
 EOF2
