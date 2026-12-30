@@ -27,8 +27,8 @@ TARGET_POOL=(
   www.samsung.com dl.google.com www.nvidia.com developer.nvidia.com
   www.ti.com www.autodesk.com www.intel.com addons.mozilla.org
   www.sony.co.jp www.softbank.jp www.hkt.com www.asus.com
-  www.gigabyte.com www.lg.com www.amd.com www.dell.com www.hp.com
-  www.oracle.com www.ibm.com www.cisco.com www.vmware.com www.adobe.com
+  www.gigabyte.com www.lg.com www.dell.com www.hp.com
+  www.oracle.com www.ibm.com www.cisco.com www.vmware.com
 )
 
 # ---------- 输出 ----------
