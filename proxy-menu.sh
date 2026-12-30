@@ -88,7 +88,7 @@ check_system() {
     ok "系统 Debian $ver，符合适配目标"
   else
     warn "系统 ${id:-未知} ${ver:-}，本脚本以 Debian 12/13 为适配目标，其余尽力兼容"
-    [[ "$(ask '继续？[y/N] ')" =~ ^[Yy]$ ]] || return 1
+    [[ "$(ask '继续？[回车否/1是] ')" =~ ^1$ ]] || return 1
   fi
   case "$(uname -m)" in
     x86_64) ARCH_XRAY="64"; ARCH_SING="amd64" ;;
@@ -342,7 +342,7 @@ ensure_cert() {
   my4="$(state_get '.public_ipv4')"; my6="$(state_get '.public_ipv6')"
   if [[ -n "$resolved" && "$resolved" != *"$my4"* && ( -z "$my6" || "$resolved" != *"$my6"* ) ]]; then
     warn "域名 $domain 解析到：$resolved，本机公网：$my4 $my6，对不上（Cloudflare 橙云代理也会这样，须改灰云/DNS only）"
-    [[ "$(ask '仍继续申请？[y/N] ')" =~ ^[Yy]$ ]] || return 1
+    [[ "$(ask '仍继续申请？[回车否/1是] ')" =~ ^1$ ]] || return 1
   fi
   echo "验证方式：1) 80 端口验证（默认）  2) Cloudflare DNS 验证（可签泛域名）"
   local m; m="$(ask '选择 [1]：')"
@@ -973,7 +973,7 @@ add_tls_proto() { # add_tls_proto <键> <名称> <tcp|udp>
   local port; port="$(ask_port "$net" "$name")" || return 1
   if [[ "$key" == "hysteria2" ]]; then
     local hop=""
-    if [[ -z "${PM_AUTO:-}" && "$(ask '开启端口跳跃（抗 UDP QoS，需安全组放行一段 UDP）？[y/N] ')" =~ ^[Yy]$ ]]; then
+    if [[ -z "${PM_AUTO:-}" && "$(ask '开启端口跳跃？[回车否/1是] ')" =~ ^1$ ]]; then
       hop="$(ask '跳跃端口范围（如 20000-30000，回车随机一段）：')"
       while [[ -n "$hop" && ! "$hop" =~ ^[0-9]+-[0-9]+$ ]]; do warn "格式不对，如 20000-30000，回车随机"; hop="$(ask '跳跃端口范围：')"; done
       if [[ "$hop" =~ ^([0-9]+)-([0-9]+)$ ]]; then
@@ -1536,9 +1536,9 @@ gen_subscription() { # 把节点链接打包成 base64 订阅文件（Rift 订�
 setup_subscription() {
   if ! sub_https_ready; then
     warn "无域名证书，订阅将走明文 HTTP，全部节点密钥明文过网"
-    [[ "$(ask '仍要开启明文订阅？[y/N] ')" =~ ^[Yy]$ ]] || { info "已取消"; return 0; }
+    [[ "$(ask '仍要开启明文订阅？输入1确认，回车取消 ')" =~ ^1$ ]] || { info "已取消"; return 0; }
   fi
-  if [[ -n "$(state_get '.sub_token')" && "$(ask '已有订阅，轮换 token（旧地址失效）？[y/N] ')" =~ ^[Yy]$ ]]; then
+  if [[ -n "$(state_get '.sub_token')" && "$(ask '已有订阅，轮换 token（旧地址失效）？输入1确认，回车保留 ')" =~ ^1$ ]]; then
     rm -f "$PM_HOME/sub/$(state_get '.sub_token').txt"
     state_set_str '.sub_token' "$(openssl rand -hex 16)"
   fi
@@ -1766,7 +1766,7 @@ backup_menu() {
   if [[ "$a" == "2" ]]; then restore_backup; else backup_all; fi
 }
 self_update() {
-  [[ "$(ask "当前 v$SCRIPT_VERSION，从 GitHub 拉最新版脚本并重启菜单？[y/N] ")" =~ ^[Yy]$ ]] || return 0
+  [[ "$(ask "当前 v$SCRIPT_VERSION，从 GitHub 拉最新版脚本并重启菜单？[回车是/0否] ")" =~ ^([Yy]|)$ ]] || return 0
   local tmp target; tmp="$(mktemp)"
   case "$0" in */proxy-menu.sh|proxy-menu.sh) target="$0" ;; *) target="./proxy-menu.sh" ;; esac
   curl -fsSL https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main/proxy-menu.sh -o "$tmp" \
@@ -1902,7 +1902,7 @@ system_tuning() { # 可选：BBR 分档调优 + fail2ban，选择权在用户
   mem="$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)"
   echo "当前拥塞控制：$cc  内存：${mem}MB"
   if [[ -f /etc/sysctl.d/99-proxy-menu-bbr.conf ]]; then
-    if [[ "$(ask '已开启调优，恢复原厂？[y/N] ')" =~ ^[Yy]$ ]]; then
+    if [[ "$(ask '已开启调优，恢复原厂？[回车否/1是] ')" =~ ^1$ ]]; then
       rm -f /etc/sysctl.d/99-proxy-menu-bbr.conf
       sysctl --system >/dev/null 2>&1
       ok "已恢复，重启后完全生效"
@@ -2107,7 +2107,7 @@ MENU
       local mem; mem="$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)"
       if (( mem < 900 )); then
         warn "内存 ${mem}MB，全装 17 个建议 900MB 起，可能 OOM"
-        [[ "$(ask '仍要全装？[y/N] ')" =~ ^[Yy]$ ]] || continue
+        [[ "$(ask '仍要全装？[回车否/1是] ')" =~ ^1$ ]] || continue
       fi
       choice="1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17"
     fi
