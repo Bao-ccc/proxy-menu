@@ -106,7 +106,7 @@ install_deps() {
   command -v qrencode >/dev/null 2>&1 || need+=(qrencode)
   [[ ${#need[@]} -eq 0 ]] && return 0
   info "安装依赖：${need[*]}"
-  apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq >/dev/null 2>&1 \
+  apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
     curl jq openssl unzip tar iproute2 nftables wireguard-tools socat qrencode ca-certificates python3 openssh-server
 }
 
@@ -1310,7 +1310,7 @@ EOF
 
   echo "======================================================"
   if command -v qrencode >/dev/null && [[ -t 0 && ${#links[@]} -gt 0 ]]; then
-    [[ -z "${PM_NO_QR:-}" && "$(ask '显示节点二维码？[回车是/0否] ')" =~ ^[Yy]$ ]] || return 0
+    [[ -z "${PM_NO_QR:-}" && "$(ask '显示节点二维码？[回车是/0否] ')" =~ ^([Yy]|)$ ]] || return 0
     for l in "${links[@]}"; do echo "$l"; qrencode -t ANSIUTF8 "$l"; done
   fi
 }
@@ -1616,7 +1616,7 @@ installed_keys() { jq -r '.protocols | keys[]' "$PM_STATE"; }
 
 show_status() {
   local bad=0 k; for k in $(installed_keys); do ss -lntupH 2>/dev/null | grep -q ":$(proto_get "$k" port) " || bad=$((bad+1)); done
-  if (( bad==0 )); then echo "✓ 体检：全部正常"; else echo "✗ 体检：$bad 个协议没监听，先菜单33重启，还不行菜单32看日志"; fi
+  if [[ -z "$(installed_keys)" ]]; then echo "尚未安装协议"; elif (( bad==0 )); then echo "✓ 体检：全部正常"; else echo "✗ 体检：$bad 个协议没监听，先菜单33重启，还不行菜单32看日志"; fi
   local xv="未安装" sv="未安装"
   [[ -x "$XRAY_BIN" ]] && xv="$("$XRAY_BIN" version 2>/dev/null | head -1)"
   [[ -x "$SINGBOX_BIN" ]] && sv="$("$SINGBOX_BIN" version 2>/dev/null | head -1)"
@@ -1711,7 +1711,7 @@ change_target() {
 update_cores() {
   [[ -n "$XRAY_VERSION$SINGBOX_VERSION" ]] || resolve_versions
   info "更新核心到最新版（Xray v$XRAY_VERSION / sing-box v$SINGBOX_VERSION），失败自动回滚"
-  [[ "$(ask '确认更新？[回车是/0否] ')" =~ ^[Yy]$ ]] || { info "已取消更新"; return 0; }
+  [[ "$(ask '确认更新？[回车是/0否] ')" =~ ^([Yy]|)$ ]] || { info "已取消更新"; return 0; }
   local b; b="$(mktemp -d)"
   [[ -x "$XRAY_BIN" ]] && cp "$XRAY_BIN" "$b/xray"
   [[ -x "$SINGBOX_BIN" ]] && cp "$SINGBOX_BIN" "$b/sing-box"
@@ -1908,7 +1908,7 @@ system_tuning() { # 可选：BBR 分档调优 + fail2ban，选择权在用户
       ok "已恢复，重启后完全生效"
       return
     fi
-  elif [[ "$(ask '开启 BBR+fq 按内存分档调优？含缓冲/fastopen 等系统级参数，全系统 TCP 生效 [回车是/0否] ')" =~ ^[Yy]$ ]]; then
+  elif [[ "$(ask '开启 BBR+fq 按内存分档调优？含缓冲/fastopen 等系统级参数，全系统 TCP 生效 [回车是/0否] ')" =~ ^([Yy]|)$ ]]; then
     modprobe tcp_bbr 2>/dev/null || true
     if ! sysctl -n net.ipv4.tcp_available_congestion_control 2>/dev/null | grep -qw bbr; then
       err "内核无 BBR 模块，无法开启"; return
@@ -1945,7 +1945,7 @@ EOF
   fi
 }
 fail2ban_setup() {
-  if [[ "$(ask '安装 fail2ban 保护 SSH？[回车是/0否] ')" =~ ^[Yy]$ ]]; then
+  if [[ "$(ask '安装 fail2ban 保护 SSH？[回车是/0否] ')" =~ ^([Yy]|)$ ]]; then
     apt-get update -qq && apt-get install -y -qq fail2ban >/dev/null 2>&1 \
       && systemctl enable --now fail2ban >/dev/null 2>&1 \
       && ok "fail2ban 已启用" || err "fail2ban 安装失败"
@@ -2071,7 +2071,7 @@ ${c_cyn}│${c_off} ${c_yel}[33]${c_off} 重启服务                           
 ${c_cyn}└──────────────────────────────────────────────────────────────┘${c_off}
 
 ${c_yel}┌─[ 💡 操作说明 / Instructions ]───────────────────────────────┐${c_off}
-${c_yel}│${c_off} ${c_yel}[0]${c_off} 退出 · 多选编号空格隔开 · all=全装 · rec=推荐三件套★          ${c_yel}│${c_off}
+${c_yel}│${c_off} ${c_yel}[0]${c_off} 退出 · 多选编号空格隔开 · all=全装 · rec=推荐★          ${c_yel}│${c_off}
 ${c_yel}└──────────────────────────────────────────────────────────────┘${c_off}
 MENU
     else
@@ -2097,7 +2097,7 @@ ${c_yel}-- 管理 --${c_off}
   30) 中转转发        31) 更新脚本
   32) 看日志            33) 重启服务
 
-  0) 退出   多选：编号空格隔开，如 1 11 16；all=一键全装 · rec=推荐三件套★
+  0) 退出   多选：编号空格隔开，如 1 11 16；all=一键全装 · rec=推荐★
 MENU
     fi
     local choice; read -r -p '选择 [ 0 - 33 / all ]: ' choice || { [[ -n "${PM_WIZARD:-}" ]] && return 0; exit 0; }
