@@ -37,14 +37,14 @@ wget -qO proxy-menu.sh https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main
 | tsudoku | 2.0.0 |
 
 想稳妥可指定版本安装，例如
-`SINGBOX_VERSION=1.15.0-beta.6 XRAY_VERSION=26.12.22 ./proxy-menu.sh`；
+`SINGBOX_VERSION=1.15.0-beta.6 XRAY_VERSION=26.12.22 proxy-menu`；
 菜单 23 更新核心前自动备份、失败自动回滚。
 
 ## 架构
 
 - **sing-box 是主力核心**，与手机客户端 Rift 同核。版本不写死：安装/更新时
   自动取 GitHub 最新 release（含 beta，追更友好），API 失败才用兜底版本；
-  也可 `SINGBOX_VERSION=x.y.z ./proxy-menu.sh` 指定某版。Xray 同理。
+  也可 `SINGBOX_VERSION=x.y.z proxy-menu` 指定某版。Xray 同理。
   原生入站：VLESS（REALITY+Vision）、VMess、Trojan、Shadowsocks、SOCKS、
   HTTP、ShadowTLS、AnyTLS、Hysteria2、TUIC、Naive。
 - **Xray 只在选 VLESS-XHTTP 时才装**（自动取最新稳定版）：官方 sing-box 不支持
@@ -71,12 +71,12 @@ wget -qO proxy-menu.sh https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main
 ## 用法
 
 ```bash
-./proxy-menu.sh          # 进菜单
-./proxy-menu.sh nodes    # 查看节点链接
-./proxy-menu.sh mihomo   # 查看 mihomo/Nikki 节点片段
-./proxy-menu.sh status   # 状态
-./proxy-menu.sh backup   # 备份配置（含密钥，存安全处）
-./proxy-menu.sh update   # 更新核心到最新版（先显示目标版本确认，失败回滚）
+proxy-menu          # 进菜单
+proxy-menu nodes    # 查看节点链接
+proxy-menu mihomo   # 查看 mihomo/Nikki 节点片段
+proxy-menu status   # 状态
+proxy-menu backup   # 备份配置（含密钥，存安全处）
+proxy-menu update   # 更新核心到最新版（先显示目标版本确认，失败回滚）
 ```
 
 菜单里勾哪个协议装哪个，没勾的不下载、不开端口。再次运行进管理菜单，
