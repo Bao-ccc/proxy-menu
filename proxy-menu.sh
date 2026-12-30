@@ -1615,6 +1615,8 @@ declare -A PROTO_NAMES=(
 installed_keys() { jq -r '.protocols | keys[]' "$PM_STATE"; }
 
 show_status() {
+  local bad=0 k; for k in $(installed_keys); do ss -lntupH 2>/dev/null | grep -q ":$(proto_get "$k" port) " || bad=$((bad+1)); done
+  if (( bad==0 )); then echo "✓ 体检：全部正常"; else echo "✗ 体检：$bad 个协议没监听，先菜单33重启，还不行菜单32看日志"; fi
   local xv="未安装" sv="未安装"
   [[ -x "$XRAY_BIN" ]] && xv="$("$XRAY_BIN" version 2>/dev/null | head -1)"
   [[ -x "$SINGBOX_BIN" ]] && sv="$("$SINGBOX_BIN" version 2>/dev/null | head -1)"
@@ -1672,8 +1674,8 @@ pick_installed() { # 输出选中的协议键
   local keys=() k i=1
   for k in $(installed_keys); do keys+=("$k"); echo "  $i) ${PROTO_NAMES[$k]:-$k}（$(proto_get "$k" port)）" >&2; i=$((i+1)); done
   [[ ${#keys[@]} -gt 0 ]] || { warn "尚未安装任何协议"; return 1; }
-  local n; n="$(ask '选择编号：')"
-  [[ "$n" =~ ^[0-9]+$ ]] && (( n >= 1 && n <= ${#keys[@]} )) || { err "编号无效"; return 1; }
+  local n; while :; do n="$(ask '选择编号（0返回）：')"; [[ "$n" == "0" ]] && return 1
+    [[ "$n" =~ ^[0-9]+$ ]] && (( n >= 1 && n <= ${#keys[@]} )) && break; warn "编号无效，重选"; done
   printf '%s' "${keys[$((n-1))]}"
 }
 remove_proto() {
@@ -1777,8 +1779,8 @@ self_update() {
 }
 show_logs() {
   local svcs=(singbox xray sudoku decoy sub sshd) i=1 x
-  for x in "${svcs[@]}"; do echo "  $i) proxy-menu-$x"; i=$((i+1)); done
-  echo "  $i) wg-quick@pm-wg0"
+  local names=(sing-box核心 Xray核心 Sudoku 伪装页 订阅 SSH代理); for x in "${names[@]}"; do echo "  $i) $x"; i=$((i+1)); done
+  echo "  $i) WireGuard"
   local n; n="$(ask '看哪个日志编号？ ')"
   [[ "$n" =~ ^[0-9]+$ ]] || { warn "编号无效"; return; }
   if (( 10#$n>=1 && 10#$n<=${#svcs[@]} )); then journalctl -u "proxy-menu-${svcs[$((10#$n-1))]}" -n 50 --no-pager
