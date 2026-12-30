@@ -1301,7 +1301,7 @@ EOF
 
   echo "======================================================"
   if command -v qrencode >/dev/null && [[ -t 0 && ${#links[@]} -gt 0 ]]; then
-    [[ "$(ask '显示节点二维码？[y/N] ')" =~ ^[Yy]$ ]] || return 0
+    [[ -z "${PM_NO_QR:-}" && "$(ask '显示节点二维码？[y/N] ')" =~ ^[Yy]$ ]] || return 0
     for l in "${links[@]}"; do echo "$l"; qrencode -t ANSIUTF8 "$l"; done
   fi
 }
@@ -1518,7 +1518,7 @@ gen_subscription() { # 把节点链接打包成 base64 订阅文件（Rift 订�
   fi
   mkdir -p "$PM_HOME/sub"
   # 从 show_nodes 输出提取链接行（去掉 Sudoku 前缀说明与 SSH 备注）
-  show_nodes 2>/dev/null | grep -oE '(vless|vmess|trojan|ss|socks|http|tuic|snell|naive\+https|hysteria2|anytls|masque|sudoku)://[^ ]+' \
+  PM_NO_QR=1 show_nodes 2>/dev/null | grep -oE '(vless|vmess|trojan|ss|socks|http|tuic|snell|naive\+https|hysteria2|anytls|masque|sudoku)://[^ ]+' \
     | sed 's/（.*$//' > "$PM_HOME/links.txt"
   base64 -w0 "$PM_HOME/links.txt" > "$PM_HOME/sub/$token.txt"
   rm -f "$PM_HOME/sub/links.txt"
@@ -1729,14 +1729,23 @@ restore_backup() {
   local n; n="$(ask '恢复哪个编号？ ')"
   [[ "$n" =~ ^[0-9]+$ ]] && (( 10#$n>=1 && 10#$n<=${#files[@]} )) || { err "编号无效"; return 1; }
   f="${files[$((10#$n-1))]}"
-  tar -tzf "$f" 2>/dev/null | grep -q 'etc/proxy-menu/state.json' || { err "备份包不含 state.json，拒绝恢复"; return 1; }
+  local members; members="$(tar -tzf "$f" 2>/dev/null)" || { err "备份包损坏"; return 1; }
+  grep -qx 'etc/proxy-menu/state.json' <<<"$members" || { err "备份包不含 state.json，拒绝恢复"; return 1; }
+  if grep -qvE '^etc/proxy-menu(/.*)?$' <<<"$members"; then err "备份包含 etc/proxy-menu 之外的文件，拒绝恢复"; return 1; fi
+  if tar -tvzf "$f" 2>/dev/null | grep -qE '^[lhbcps]'; then err "备份包含链接/设备文件，拒绝恢复"; return 1; fi
   [[ "$(ask "确认恢复 $f（覆盖当前配置）？[y/N] ")" =~ ^[Yy]$ ]] || return 0
   backup_all || { err "恢复前备份当前配置失败，已取消恢复"; return 1; }
   if [[ "${PM_NO_SYSTEMD:-0}" != "1" ]]; then
     systemctl stop proxy-menu-singbox proxy-menu-xray proxy-menu-sudoku \
       proxy-menu-decoy proxy-menu-sub proxy-menu-sshd wg-quick@pm-wg0 >/dev/null 2>&1 || true
   fi
-  tar -xzf "$f" -C / && apply_all && ok "已恢复并生效"
+  local tmpd; tmpd="$(mktemp -d)"
+  if ! tar -xzf "$f" -C "$tmpd" || ! jq -e . "$tmpd/etc/proxy-menu/state.json" >/dev/null; then
+    err "解包或 state.json 校验失败，未恢复，服务拉回"; rm -rf "$tmpd"; apply_all; return 1
+  fi
+  cp -a "$tmpd/etc/proxy-menu/." "$PM_HOME/"; rm -rf "$tmpd"; chmod 700 "$PM_HOME"
+  if apply_all; then ok "已恢复并生效"; self_check; print_ports_list
+  else err "恢复后生效失败，请看上面报错/菜单 32 日志"; return 1; fi
 }
 backup_menu() {
   if [[ -z "$(installed_keys)" && -z "$(state_get '.domain')" && -t 0 ]]; then
@@ -1983,8 +1992,9 @@ relay_setup() { # 端口转发中转：多台落地，换端口区分
   } > "$PM_HOME/relay.nft"
   sysctl -w net.ipv4.ip_forward=1 >/dev/null
   echo "net.ipv4.ip_forward=1" > /etc/sysctl.d/99-proxy-menu-forward.conf
+  if ! nft -c -f "$PM_HOME/relay.nft" 2>/dev/null; then err "nft 规则校验失败，未改动现有中转"; return; fi
   nft delete table inet proxy_menu_relay 2>/dev/null || true
-  if nft -f "$PM_HOME/relay.nft"; then ok "中转已生效"; else err "nft 加载失败，中转未生效，已回滚最后一行"; sed -i '$d' "$file"; return; fi
+  if nft -f "$PM_HOME/relay.nft"; then ok "中转已生效"; else err "nft 加载失败"; return; fi
   cat > "$PM_SYSTEMD_DIR/proxy-menu-relay.service" <<EOF2
 [Unit]
 Description=proxy-menu relay
@@ -2110,9 +2120,12 @@ MENU
       local keys=(x vless_vision vless_xhttp vmess trojan shadowsocks socks http ssh shadowtls anytls hysteria2 tuic snell masque naive sudoku wireguard)
       local missing=""
       for one in $choice; do proto_exists "${keys[$one]}" || missing="$missing $one"; done
-      echo; ok "批量安装完成"; show_nodes
-      [[ -n "$missing" ]] && warn "没装上：$missing"
+      echo
+      if [[ -n "$missing" ]]; then warn "批量安装部分完成，没装上编号：$missing（Naive 需真域名证书等原因见上面）"
+      else ok "批量安装完成"; fi
+      show_nodes
       self_check; echo "下一步：18 看节点链接 · 26 开订阅地址"; print_ports_list
+      if [[ -n "${PM_INSTALL:-}" ]]; then [[ -z "$missing" ]] && exit 0 || exit 1; fi
       pause_menu
     fi
   done
