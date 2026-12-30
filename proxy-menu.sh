@@ -975,12 +975,13 @@ add_tls_proto() { # add_tls_proto <键> <名称> <tcp|udp>
     local hop=""
     if [[ -z "${PM_AUTO:-}" && "$(ask '开启端口跳跃（抗 UDP QoS，需安全组放行一段 UDP）？[y/N] ')" =~ ^[Yy]$ ]]; then
       hop="$(ask '跳跃端口范围（如 20000-30000，回车随机一段）：')"
+      while [[ -n "$hop" && ! "$hop" =~ ^[0-9]+-[0-9]+$ ]]; do warn "格式不对，如 20000-30000，回车随机"; hop="$(ask '跳跃端口范围：')"; done
       if [[ "$hop" =~ ^([0-9]+)-([0-9]+)$ ]]; then
         local hs="${BASH_REMATCH[1]}" he="${BASH_REMATCH[2]}" used overlap=0 up
         if (( hs < 10000 || he > 65535 || hs >= he || he - hs > 20000 )); then
           err "跳跃范围不合法（需 10000-65535 内、跨度不超过 20000）"; return 1
         fi
-        for up in $(jq -r '.protocols[].port' "$PM_STATE"); do
+        for up in $(jq -r '.protocols[].port' "$PM_STATE") $(ss -ulnH 2>/dev/null | awk '{print $5}' | grep -oE '[0-9]+$' | sort -u); do
           (( up >= hs && up <= he )) && overlap=1
         done
         [[ "$overlap" == "1" ]] && { err "跳跃范围与已装协议端口重叠，换一段"; return 1; }
@@ -988,7 +989,7 @@ add_tls_proto() { # add_tls_proto <键> <名称> <tcp|udp>
         local tries=0 hs he up bad
         while (( tries < 20 )); do
           hs=$((RANDOM%15000+20000)); he=$((hs + RANDOM%5000 + 5000)); bad=0
-          for up in $(jq -r '.protocols[].port' "$PM_STATE"); do
+          for up in $(jq -r '.protocols[].port' "$PM_STATE") $(ss -ulnH 2>/dev/null | awk '{print $5}' | grep -oE '[0-9]+$' | sort -u); do
             (( up >= hs && up <= he )) && bad=1
           done
           [[ "$bad" == "0" ]] && break
