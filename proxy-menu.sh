@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.3.5"
+SCRIPT_VERSION="0.3.6"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -2159,7 +2159,7 @@ MENU
       15) add_naive ;; 16) add_sudoku ;; 17) add_wireguard ;;
       18) show_nodes_pick; pause_menu ;; 19) show_mihomo; pause_menu ;;
       20) remove_proto ;; 21) change_port ;; 22) change_target ;;
-      23) update_cores ;; 24) backup_menu ;; 25) uninstall_all; echo '下次敲 pm 回来'; exit 0 ;;
+      23) update_cores ;; 24) backup_menu ;; 25) uninstall_all; [[ -d "$PM_HOME" ]] || { echo '下次敲 pm 回来'; exit 0; } ;;
       26) setup_subscription; pause_menu ;; 27) show_status; pause_menu ;;
       28) system_tuning; pause_menu ;; 29) fail2ban_setup; pause_menu ;; 30) relay_setup; pause_menu ;; 31) self_update ;; 32) show_logs; pause_menu ;; 33) apply_all && ok '服务已重启'; pause_menu ;;
       0) if [[ -n "${PM_INSTALL:-}" ]]; then
