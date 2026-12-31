@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.4.6"
+SCRIPT_VERSION="0.4.7"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -1976,7 +1976,7 @@ cert_menu() {
   echo "证书：$(state_get '.domain') 到期 $(cert_expiry)"
   echo "1) 换域名申请真证书  0) 返回"
   [[ "$(ask '选择：')" == "1" ]] || return
-  cp "$PM_CERT_DIR/fullchain.pem" /tmp/pm-cert.bak 2>/dev/null; cp "$PM_CERT_DIR/privkey.pem" /tmp/pm-key.bak 2>/dev/null; rm -f "$PM_CERT_DIR/fullchain.pem" "$PM_CERT_DIR/privkey.pem"; if ensure_cert; then apply_all; else cp /tmp/pm-cert.bak "$PM_CERT_DIR/fullchain.pem" 2>/dev/null; cp /tmp/pm-key.bak "$PM_CERT_DIR/privkey.pem" 2>/dev/null; warn "新证失败，旧证已保留"; fi
+  mkdir -p "$PM_HOME/.cert-bak"; chmod 700 "$PM_HOME/.cert-bak"; cp "$PM_CERT_DIR/fullchain.pem" "$PM_HOME/.cert-bak/fullchain.pem" 2>/dev/null; cp "$PM_CERT_DIR/privkey.pem" "$PM_HOME/.cert-bak/privkey.pem" 2>/dev/null; chmod 600 "$PM_HOME/.cert-bak/"* 2>/dev/null; rm -f "$PM_CERT_DIR/fullchain.pem" "$PM_CERT_DIR/privkey.pem"; if ensure_cert; then rm -rf "$PM_HOME/.cert-bak"; apply_all; else cp "$PM_HOME/.cert-bak/fullchain.pem" "$PM_CERT_DIR/fullchain.pem" 2>/dev/null; cp "$PM_HOME/.cert-bak/privkey.pem" "$PM_CERT_DIR/privkey.pem" 2>/dev/null; rm -rf "$PM_HOME/.cert-bak"; warn "新证失败，旧证已保留"; fi
 }
 fail2ban_setup() {
   if [[ "$(ask '安装 fail2ban 保护 SSH？[回车是/0否] ')" =~ ^([Yy]|)$ ]]; then
