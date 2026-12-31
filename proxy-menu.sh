@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.4.5"
+SCRIPT_VERSION="0.4.6"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -2071,7 +2071,7 @@ menu() {
   fi
   local _lv; _lv="$(cat "$_vf" 2>/dev/null)"
   [[ -n "$_lv" && "$_lv" != "$SCRIPT_VERSION" ]] && echo "有新版脚本 v$_lv（当前 v$SCRIPT_VERSION），菜单31更新"
-  install_shortcut; [[ -f /usr/local/bin/proxy-menu ]] && ln -sf /usr/local/bin/proxy-menu /usr/local/bin/pm 2>/dev/null
+  install_shortcut; if [[ -f /usr/local/bin/proxy-menu ]] && { [[ ! -e /usr/local/bin/pm ]] || [[ "$(readlink /usr/local/bin/pm 2>/dev/null)" == "/usr/local/bin/proxy-menu" ]]; }; then ln -sf /usr/local/bin/proxy-menu /usr/local/bin/pm 2>/dev/null; fi
   if [[ -z "$(installed_keys)" && -t 0 && -z "${PM_INSTALL:-}" && -z "${PM_WIZARD:-}" && ! -f "$PM_HOME/.wizard_done" ]]; then touch "$PM_HOME/.wizard_done" 2>/dev/null;
     echo "${c_cyn}第一次使用，选一种开始方式：${c_off}"
     echo "  ${c_yel}1)${c_off} 推荐三件套（VLESS + Hysteria2 + AnyTLS，新手选这个）"
