@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.4.9"
+SCRIPT_VERSION="0.4.10"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -1314,7 +1314,7 @@ EOF
 
   echo "======================================================"
   if command -v qrencode >/dev/null && [[ -t 0 && ${#links[@]} -gt 0 ]]; then
-    [[ -z "${PM_NO_QR:-}" && "$(ask '显示节点二维码？[回车是/0否] ')" =~ ^([Yy]|)$ ]] || return 0
+    [[ -z "${PM_NO_QR:-}" && "$(ask '显示节点二维码？[回车是/n否] ')" =~ ^([Yy]|)$ ]] || return 0
     for l in "${links[@]}"; do echo "$l"; qrencode -t ANSIUTF8 "$l"; done
   fi
 }
@@ -1722,7 +1722,7 @@ change_target() {
 update_cores() {
   [[ -n "$XRAY_VERSION$SINGBOX_VERSION" ]] || resolve_versions
   info "更新核心到最新版（Xray v$XRAY_VERSION / sing-box v$SINGBOX_VERSION），失败自动回滚"
-  [[ "$(ask '确认更新？[回车是/0否] ')" =~ ^([Yy]|)$ ]] || { info "已取消更新"; return 0; }
+  [[ "$(ask '确认更新？[回车是/n否] ')" =~ ^([Yy]|)$ ]] || { info "已取消更新"; return 0; }
   local b; b="$(mktemp -d)"
   [[ -x "$XRAY_BIN" ]] && cp "$XRAY_BIN" "$b/xray"
   [[ -x "$SINGBOX_BIN" ]] && cp "$SINGBOX_BIN" "$b/sing-box"
@@ -1777,7 +1777,7 @@ backup_menu() {
   if [[ "$a" == "2" ]]; then restore_backup; else backup_all; fi
 }
 self_update() {
-  [[ "$(ask "当前 v$SCRIPT_VERSION，从 GitHub 拉最新版脚本并重启菜单？[回车是/0否] ")" =~ ^([Yy]|)$ ]] || return 0
+  [[ "$(ask "当前 v$SCRIPT_VERSION，从 GitHub 拉最新版脚本并重启菜单？[回车是/n否] ")" =~ ^([Yy]|)$ ]] || return 0
   local tmp target; tmp="$(mktemp)"
   case "$0" in */proxy-menu.sh|proxy-menu.sh) target="$0" ;; *) target="./proxy-menu.sh" ;; esac
   curl -fsSL https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main/proxy-menu.sh -o "$tmp" \
@@ -1922,7 +1922,7 @@ system_tuning() { # 可选：BBR 分档调优 + fail2ban，选择权在用户
       ok "已恢复，重启后完全生效"
       return
     fi
-  elif [[ "$(ask '开启 BBR+fq 按内存分档调优？含缓冲/fastopen 等系统级参数，全系统 TCP 生效 [回车是/0否] ')" =~ ^([Yy]|)$ ]]; then
+  elif [[ "$(ask '开启 BBR+fq 按内存分档调优？含缓冲/fastopen 等系统级参数，全系统 TCP 生效 [回车是/n否] ')" =~ ^([Yy]|)$ ]]; then
     modprobe tcp_bbr 2>/dev/null || true
     if ! sysctl -n net.ipv4.tcp_available_congestion_control 2>/dev/null | grep -qw bbr; then
       err "内核无 BBR 模块，无法开启"; return
@@ -1979,7 +1979,7 @@ cert_menu() {
   mkdir -p "$PM_HOME/.cert-bak"; chmod 700 "$PM_HOME/.cert-bak"; cp "$PM_CERT_DIR/fullchain.pem" "$PM_HOME/.cert-bak/fullchain.pem" 2>/dev/null; cp "$PM_CERT_DIR/privkey.pem" "$PM_HOME/.cert-bak/privkey.pem" 2>/dev/null; chmod 600 "$PM_HOME/.cert-bak/"* 2>/dev/null; rm -f "$PM_CERT_DIR/fullchain.pem" "$PM_CERT_DIR/privkey.pem"; if ensure_cert; then rm -rf "$PM_HOME/.cert-bak"; apply_all; else cp "$PM_HOME/.cert-bak/fullchain.pem" "$PM_CERT_DIR/fullchain.pem" 2>/dev/null; cp "$PM_HOME/.cert-bak/privkey.pem" "$PM_CERT_DIR/privkey.pem" 2>/dev/null; rm -rf "$PM_HOME/.cert-bak"; warn "新证失败，旧证已保留"; fi
 }
 fail2ban_setup() {
-  if [[ "$(ask '安装 fail2ban 保护 SSH？[回车是/0否] ')" =~ ^([Yy]|)$ ]]; then
+  if [[ "$(ask '安装 fail2ban 保护 SSH？[回车是/n否] ')" =~ ^([Yy]|)$ ]]; then
     apt-get update -qq && apt-get install -y -qq fail2ban >/dev/null 2>&1 \
       && systemctl enable --now fail2ban >/dev/null 2>&1 \
       && ok "fail2ban 已启用" || err "fail2ban 安装失败"
@@ -2142,7 +2142,7 @@ ${c_yel}-- 管理 --${c_off}
   0) 退出   多选：编号空格隔开，如 1 11 16；all=一键全装 · rec=推荐★
 MENU
     fi
-    local choice; read -r -p '选择 [ 0 - 33 / all ]: ' choice || { [[ -n "${PM_WIZARD:-}" ]] && return 0; exit 0; }
+    local choice; read -r -p '选择 [ 0 - 35 / all ]: ' choice || { [[ -n "${PM_WIZARD:-}" ]] && return 0; exit 0; }
     choice="${choice//,/ }"
     if [[ "${choice,,}" == "rec" || "$choice" == "推荐" ]]; then choice="1 11 10"; fi
     if [[ "${choice,,}" == "all" || "${choice,,}" == "a" || "$choice" == "全部" ]]; then
