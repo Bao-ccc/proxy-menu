@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.4.0"
+SCRIPT_VERSION="0.4.1"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -1538,6 +1538,13 @@ gen_subscription() { # 把节点链接打包成 base64 订阅文件（Rift 订�
   chmod 600 "$PM_HOME/sub/$token.txt" "$PM_HOME/links.txt"
 }
 setup_subscription() {
+  if [[ -n "$(state_get '.sub_token')" ]]; then
+    echo "1) 查看/轮换  2) 关闭订阅  0) 返回"
+    case "$(ask '选择：')" in
+      2) systemctl disable --now proxy-menu-sub 2>/dev/null || true; state_set '.sub_token' ''; ok "订阅已关闭"; return ;;
+      0) return ;;
+    esac
+  fi
   if ! sub_https_ready; then
     warn "无域名证书，订阅将走明文 HTTP，全部节点密钥明文过网"
     [[ "$(ask '仍要开启明文订阅？输入1确认，回车取消 ')" =~ ^1$ ]] || { info "已取消"; return 0; }
