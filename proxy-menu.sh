@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.4.2"
+SCRIPT_VERSION="0.4.3"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -2109,7 +2109,7 @@ ${c_cyn}│${c_off} ${c_yel}[21]${c_off} 改端口         ${c_yel}[22]${c_off} 
 ${c_cyn}│${c_off} ${c_yel}[24]${c_off} 备份配置       ${c_red}[25] 卸载!${c_off}          ${c_yel}[26]${c_off} 订阅地址        ${c_cyn}│${c_off}
 ${c_cyn}│${c_off} ${c_yel}[27]${c_off} 状态检查       ${c_yel}[28]${c_off} BBR 调优       ${c_yel}[29]${c_off} fail2ban        ${c_cyn}│${c_off}
 ${c_cyn}│${c_off} ${c_yel}[30]${c_off} 中转转发       ${c_yel}[31]${c_off} 更新脚本       ${c_yel}[32]${c_off} 看日志          ${c_cyn}│${c_off}
-${c_cyn}│${c_off} ${c_yel}[33]${c_off} 重启服务                                                   ${c_cyn}│${c_off}
+${c_cyn}│${c_off} ${c_yel}[33]${c_off} 重启服务       ${c_yel}[34]${c_off} 证书管理       ${c_yel}[35]${c_off} 已装协议                                                   ${c_cyn}│${c_off}
 ${c_cyn}└──────────────────────────────────────────────────────────────┘${c_off}
 
 ${c_yel}┌─[ 💡 操作说明 / Instructions ]───────────────────────────────┐${c_off}
@@ -2138,6 +2138,7 @@ ${c_yel}-- 管理 --${c_off}
   28) BBR 调优          29) fail2ban
   30) 中转转发          31) 更新脚本
   32) 看日志            33) 重启服务
+  34) 证书管理          35) 已装协议
 
   0) 退出   多选：编号空格隔开，如 1 11 16；all=一键全装 · rec=推荐★
 MENU
