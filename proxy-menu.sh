@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.3.4"
+SCRIPT_VERSION="0.3.5"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -1908,7 +1908,7 @@ system_tuning() { # 可选：BBR 分档调优 + fail2ban，选择权在用户
   echo "当前拥塞控制：$cc  内存：${mem}MB"
   if [[ -f /etc/sysctl.d/99-proxy-menu-bbr.conf ]]; then
     if [[ "$(ask '已开启调优，恢复原厂？[回车否/1是] ')" =~ ^1$ ]]; then
-      rm -f /etc/sysctl.d/99-proxy-menu-bbr.conf
+      rm -f /etc/sysctl.d/99-proxy-menu-bbr.conf; sed -i 's/^#pm-disabled //' /etc/sysctl.conf /etc/sysctl.d/*.conf 2>/dev/null || true
       sysctl --system >/dev/null 2>&1
       ok "已恢复，重启后完全生效"
       return
@@ -2143,7 +2143,7 @@ MENU
       done
       if (( ! valid )); then warn "多选只能选 1-17 的协议，管理项请单独选"; continue; fi
       choice="$dedup"; PM_BATCH=1; PM_DEFER=1
-      [[ "$(ask '全部随机端口+自动目标？（随机端口需在云安全组逐个放行）[Y/n] ')" =~ ^[Nn]$ ]] || PM_AUTO=1
+      [[ "$(ask '全部随机端口+自动目标？（随机端口需在云安全组逐个放行）[回车是/n否] ')" =~ ^[Nn]$ ]] || PM_AUTO=1
     fi
     local one
     for one in $choice; do
