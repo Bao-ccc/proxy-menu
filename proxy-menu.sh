@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.3.3"
+SCRIPT_VERSION="0.3.4"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -1625,7 +1625,7 @@ show_status() {
   echo "proxy-menu v$SCRIPT_VERSION  已装 Xray：$xv  已装 sing-box：$sv"
   [[ -n "$XRAY_VERSION$SINGBOX_VERSION" ]] && \
     echo "目标版本（自动追最新）：Xray v$XRAY_VERSION / sing-box v$SINGBOX_VERSION"
-  echo "${c_cyn}公网 IPv4：$(state_get '.public_ipv4')  IPv6：$(state_get '.public_ipv6')"
+  echo "${c_cyn}公网 IPv4：$(state_get '.public_ipv4')  IPv6：$(state_get '.public_ipv6')${c_off}"
   echo "证书：$(state_get '.cert_mode') $(state_get '.domain') 到期 $(cert_expiry)"
   # 证书剩余天数
   if cert_ready; then
@@ -1633,7 +1633,7 @@ show_status() {
     end_ts="$(date -d "$(cert_expiry)" +%s 2>/dev/null || echo 0)"
     now_ts="$(date +%s)"
     if [[ "$end_ts" -gt 0 ]]; then
-      days=$(( (end_ts - now_ts) / 3600 ))
+      days=$(( (end_ts - now_ts) / 86400 ))
       echo "证书剩余：${days} 天$([[ $days -lt 15 ]] && echo '（不足 15 天，请检查续期）')"
     fi
   fi
@@ -1922,6 +1922,16 @@ system_tuning() { # 可选：BBR 分档调优 + fail2ban，选择权在用户
     elif (( mem < 768 )); then buf=8388608
     elif (( mem < 1536 )); then buf=16777216
     else buf=33554432; fi
+    local conflicts; conflicts="$(grep -RlE '^(net\.core\.(default_qdisc|rmem_max|wmem_max|somaxconn|netdev_max_backlog)|net\.ipv4\.(tcp_congestion_control|tcp_rmem|tcp_wmem|tcp_fastopen|tcp_mtu_probing|tcp_notsent_lowat|tcp_slow_start_after_idle|ip_local_port_range|udp_rmem_min|udp_wmem_min|tcp_max_syn_backlog|tcp_tw_reuse))' /etc/sysctl.conf /etc/sysctl.d/*.conf 2>/dev/null | grep -v 99-proxy-menu-bbr || true)"
+    if [[ -n "$conflicts" ]]; then
+      echo "发现旧调优参数："; echo "$conflicts"
+      local c2; c2="$(ask '1备份注释冲突行(推荐) 2只叠加 0取消 [回车=1] ')"
+      case "${c2:-1}" in
+        1) for f in $conflicts; do cp "$f" "$f.pm-bak"; sed -i -E 's/^((net\.core\.(default_qdisc|rmem_max|wmem_max|somaxconn|netdev_max_backlog)|net\.ipv4\.(tcp_congestion_control|tcp_rmem|tcp_wmem|tcp_fastopen|tcp_mtu_probing|tcp_notsent_lowat|tcp_slow_start_after_idle|ip_local_port_range|udp_rmem_min|udp_wmem_min|tcp_max_syn_backlog|tcp_tw_reuse)).*)/#pm-disabled \1/' "$f"; done ;;
+        2) ;;
+        *) return ;;
+      esac
+    fi
     cat > /etc/sysctl.d/99-proxy-menu-bbr.conf <<EOF
 net.core.default_qdisc=fq
 net.ipv4.tcp_congestion_control=bbr
@@ -2057,7 +2067,7 @@ menu() {
     show_header
     echo
     local cols; cols="$(tput cols 2>/dev/null || echo 60)"
-    if [[ "$cols" -ge 60 ]]; then
+    if [[ "$cols" -ge 65 ]]; then
       cat <<MENU
 ${c_cyn}┌──────────────────────────────────────────────────────────────┐${c_off}
 ${c_cyn}│${c_off}        🚀 PROXY-MENU · 节点及协议管理面板         ${c_cyn}│${c_off}
