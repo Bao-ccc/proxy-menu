@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.3.6"
+SCRIPT_VERSION="0.3.7"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -199,7 +199,7 @@ target_warn() {
   esac
 }
 pick_target() { # pick_target <已用目标(可空)> -> 输出域名
-  local exclude="${1:-}" input d ms best="" best_ms=999999
+  local exclude="${1:-}" input d ms best="" best_ms=999999; local -a cand=() cand_ms=()
   if [[ -n "${PM_AUTO:-}" ]]; then input=""; else
   input="$(ask '伪装目标域名（回车=候选池自动实测选最快的，填域名=用你的）：')"
   if [[ -n "$input" ]]; then
@@ -217,12 +217,14 @@ pick_target() { # pick_target <已用目标(可空)> -> 输出域名
     [[ "$d" == "$exclude" ]] && continue
     if ms="$(test_target "$d")"; then
       printf '  %-24s %sms\n' "$d" "$ms" >&2
-      if (( ms < best_ms )); then best_ms="$ms"; best="$d"; fi
+      cand+=("$d"); cand_ms+=("$ms"); if (( ms < best_ms )); then best_ms="$ms"; best="$d"; fi
     else
       printf '  %-24s 不合格\n' "$d" >&2
     fi
   done
   [[ -n "$best" ]] || { err "候选池全部实测失败，请手动填一个域名重试"; return 1; }
+  local -a near=(); local i; for i in "${!cand[@]}"; do (( cand_ms[i] * 2 <= best_ms * 3 )) && near+=("${cand[i]}"); done
+  (( ${#near[@]} > 0 )) && best="${near[RANDOM % ${#near[@]}]}"
   ok "选中 $best（约 ${best_ms}ms）" >&2
   printf '%s' "$best"
 }
