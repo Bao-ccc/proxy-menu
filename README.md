@@ -60,6 +60,7 @@ wget -qO proxy-menu.sh https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main
 - **WireGuard**：内核 wg-quick + nft NAT；本机禁用 IPv6 时自动只配 IPv4。
 - **MASQUE**：sing-box 1.15 的 masque-server 端点（CONNECT-IP/HTTP3），
   客户端片段在节点输出里。切稳定线 1.14.x 时此项不可用。
+  选型：本脚本为账号密码型，简单、链接可分享导入；证书型更严但只能 JSON 导入、维护麻烦，自建用账号密码型即可，用户自己选。
 - 目标系统 Debian 12/13，amd64/arm64。核心官方发布版 + GitHub 摘要校验。
 - **没有域名也能用**：需要证书的协议自动自签，链接带 insecure，一路回车即可；有域名则自动申请真证书。
 - **内存建议**：只装少数协议 512MB 够用；17 个全装建议 1GB 起
