@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.4.10"
+SCRIPT_VERSION="0.4.11"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -1779,7 +1779,7 @@ backup_menu() {
 self_update() {
   [[ "$(ask "当前 v$SCRIPT_VERSION，从 GitHub 拉最新版脚本并重启菜单？[回车是/n否] ")" =~ ^([Yy]|)$ ]] || return 0
   local tmp target; tmp="$(mktemp)"
-  case "$0" in */proxy-menu.sh|proxy-menu.sh) target="$0" ;; *) target="./proxy-menu.sh" ;; esac
+  target="/usr/local/bin/proxy-menu"
   curl -fsSL https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main/proxy-menu.sh -o "$tmp" \
     && bash -n "$tmp" || { err "下载或校验失败，未更新"; rm -f "$tmp"; return 1; }
   [[ -f "$target" ]] && cp "$target" "$target.bak"
@@ -1969,13 +1969,14 @@ EOF
   fi
 }
 installed_menu() {
-  local k; for k in $(installed_keys); do echo "  $k $(state_get ".protocols.$k.port")"; done
-  echo "1查看链接 2改端口 3删除 4重装 0返回"; case "$(ask '选择：')" in 1) show_nodes ;; 2) change_port ;; 3) remove_proto ;; 4) apply_all ;; esac
+  local k; for k in $(installed_keys); do echo "  ${PROTO_NAMES[$k]:-$k} $(state_get ".protocols.$k.port")"; done
+  echo "1查看链接 2改端口 3删除 4重新生效 0返回"; case "$(ask '选择：')" in 1) show_nodes ;; 2) change_port ;; 3) remove_proto ;; 4) apply_all ;; esac
 }
 cert_menu() {
   echo "证书：$(state_get '.domain') 到期 $(cert_expiry)"
   echo "1) 换域名申请真证书  0) 返回"
   [[ "$(ask '选择：')" == "1" ]] || return
+  local _d; _d="$(ask '新域名（回车取消，保留旧证）：')"; [[ -n "$_d" ]] || { info "已取消，旧证保留"; return; }; PM_DOMAIN="$_d"
   mkdir -p "$PM_HOME/.cert-bak"; chmod 700 "$PM_HOME/.cert-bak"; cp "$PM_CERT_DIR/fullchain.pem" "$PM_HOME/.cert-bak/fullchain.pem" 2>/dev/null; cp "$PM_CERT_DIR/privkey.pem" "$PM_HOME/.cert-bak/privkey.pem" 2>/dev/null; chmod 600 "$PM_HOME/.cert-bak/"* 2>/dev/null; rm -f "$PM_CERT_DIR/fullchain.pem" "$PM_CERT_DIR/privkey.pem"; if ensure_cert; then rm -rf "$PM_HOME/.cert-bak"; apply_all; else cp "$PM_HOME/.cert-bak/fullchain.pem" "$PM_CERT_DIR/fullchain.pem" 2>/dev/null; cp "$PM_HOME/.cert-bak/privkey.pem" "$PM_CERT_DIR/privkey.pem" 2>/dev/null; rm -rf "$PM_HOME/.cert-bak"; warn "新证失败，旧证已保留"; fi
 }
 fail2ban_setup() {
@@ -2108,7 +2109,7 @@ ${c_cyn}│${c_off} ${c_yel}[21]${c_off} 改端口         ${c_yel}[22]${c_off} 
 ${c_cyn}│${c_off} ${c_yel}[24]${c_off} 备份配置       ${c_red}[25] 卸载!${c_off}          ${c_yel}[26]${c_off} 订阅地址        ${c_cyn}│${c_off}
 ${c_cyn}│${c_off} ${c_yel}[27]${c_off} 状态检查       ${c_yel}[28]${c_off} BBR 调优       ${c_yel}[29]${c_off} fail2ban        ${c_cyn}│${c_off}
 ${c_cyn}│${c_off} ${c_yel}[30]${c_off} 中转转发       ${c_yel}[31]${c_off} 更新脚本       ${c_yel}[32]${c_off} 看日志          ${c_cyn}│${c_off}
-${c_cyn}│${c_off} ${c_yel}[33]${c_off} 重启服务       ${c_yel}[34]${c_off} 证书管理       ${c_yel}[35]${c_off} 已装协议                                                   ${c_cyn}│${c_off}
+${c_cyn}│${c_off} ${c_yel}[33]${c_off} 重启服务       ${c_yel}[34]${c_off} 证书管理       ${c_yel}[35]${c_off} 已装协议        ${c_cyn}│${c_off}
 ${c_cyn}└──────────────────────────────────────────────────────────────┘${c_off}
 
 ${c_yel}┌─[ 💡 操作说明 / Instructions ]───────────────────────────────┐${c_off}
