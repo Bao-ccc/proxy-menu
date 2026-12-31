@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.3.7"
+SCRIPT_VERSION="0.3.8"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -2042,7 +2042,8 @@ EOF2
 
 install_shortcut() {
   if [[ "$0" != "/usr/local/bin/proxy-menu" && -f "$0" ]]; then
-    if ! cmp -s "$0" /usr/local/bin/proxy-menu; then cp "$0" /usr/local/bin/proxy-menu 2>/dev/null && chmod +x /usr/local/bin/proxy-menu && \
+    local _old; _old="$(grep -oE 'SCRIPT_VERSION="[0-9.]+"' /usr/local/bin/proxy-menu 2>/dev/null | cut -d'"' -f2)"
+    if [[ -n "$_old" ]] && [[ "$(printf '%s\n%s\n' "$_old" "$SCRIPT_VERSION" | sort -V | tail -1)" == "$_old" && "$_old" != "$SCRIPT_VERSION" ]]; then :; elif ! cmp -s "$0" /usr/local/bin/proxy-menu; then cp "$0" /usr/local/bin/proxy-menu 2>/dev/null && chmod +x /usr/local/bin/proxy-menu && \
       ln -sf /usr/local/bin/proxy-menu /usr/local/bin/pm 2>/dev/null; info "已装快捷命令：以后敲 pm 回菜单"; fi
   fi
 }
@@ -2054,7 +2055,7 @@ menu() {
   local _lv; _lv="$(cat "$_vf" 2>/dev/null)"
   [[ -n "$_lv" && "$_lv" != "$SCRIPT_VERSION" ]] && echo "有新版脚本 v$_lv（当前 v$SCRIPT_VERSION），菜单31更新"
   install_shortcut; [[ -f /usr/local/bin/proxy-menu ]] && ln -sf /usr/local/bin/proxy-menu /usr/local/bin/pm 2>/dev/null
-  if [[ -z "$(installed_keys)" && -t 0 && -z "${PM_INSTALL:-}" && -z "${PM_WIZARD:-}" ]]; then
+  if [[ -z "$(installed_keys)" && -t 0 && -z "${PM_INSTALL:-}" && -z "${PM_WIZARD:-}" && ! -f "$PM_HOME/.wizard_done" ]]; then touch "$PM_HOME/.wizard_done" 2>/dev/null;
     echo "${c_cyn}第一次使用，选一种开始方式：${c_off}"
     echo "  ${c_yel}1)${c_off} 推荐三件套（VLESS + Hysteria2 + AnyTLS，新手选这个）"
     echo "  ${c_yel}2)${c_off} 自己挑协议  ${c_yel}3)${c_off} 从备份恢复  ${c_yel}0)${c_off} 进完整菜单"
