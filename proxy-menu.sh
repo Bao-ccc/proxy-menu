@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.4.7"
+SCRIPT_VERSION="0.4.8"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -1970,7 +1970,7 @@ EOF
 }
 installed_menu() {
   local k; for k in $(installed_keys); do echo "  $k $(state_get ".protocols.$k.port")"; done
-  echo "1查看链接 2改端口 3删除 0返回"; case "$(ask '选择：')" in 1) show_nodes ;; 2) change_port ;; 3) remove_proto ;; esac
+  echo "1查看链接 2改端口 3删除 4重装 0返回"; case "$(ask '选择：')" in 1) show_nodes ;; 2) change_port ;; 3) remove_proto ;; esac
 }
 cert_menu() {
   echo "证书：$(state_get '.domain') 到期 $(cert_expiry)"
