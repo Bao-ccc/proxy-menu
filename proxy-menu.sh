@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.4.1"
+SCRIPT_VERSION="0.4.2"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -1968,6 +1968,10 @@ EOF
     fi
   fi
 }
+installed_menu() {
+  local k; for k in $(installed_keys); do echo "  $k $(state_get ".protocols.$k.port")"; done
+  echo "18查看节点 20删除 21改端口 0返回"
+}
 cert_menu() {
   echo "证书：$(state_get '.domain') 到期 $(cert_expiry)"
   echo "1) 换域名申请真证书  0) 返回"
@@ -2178,7 +2182,7 @@ MENU
       20) remove_proto ;; 21) change_port ;; 22) change_target ;;
       23) update_cores ;; 24) backup_menu ;; 25) uninstall_all; [[ -d "$PM_HOME" ]] || { echo '下次敲 pm 回来'; exit 0; } ;;
       26) setup_subscription; pause_menu ;; 27) show_status; pause_menu ;;
-      28) system_tuning; pause_menu ;; 29) fail2ban_setup; pause_menu ;; 30) relay_setup; pause_menu ;; 31) self_update ;; 32) show_logs; pause_menu ;; 34) cert_menu; pause_menu ;; 33) apply_all; systemctl restart proxy-menu-sub 2>/dev/null || true; systemctl restart proxy-menu-hop 2>/dev/null || true; ok '服务已重启'; pause_menu ;;
+      28) system_tuning; pause_menu ;; 29) fail2ban_setup; pause_menu ;; 30) relay_setup; pause_menu ;; 31) self_update ;; 32) show_logs; pause_menu ;; 35) installed_menu; pause_menu ;; 34) cert_menu; pause_menu ;; 33) apply_all; systemctl restart proxy-menu-sub 2>/dev/null || true; systemctl restart proxy-menu-hop 2>/dev/null || true; ok '服务已重启'; pause_menu ;;
       0) if [[ -n "${PM_INSTALL:-}" ]]; then
            local _k=(x vless_vision vless_xhttp vmess trojan shadowsocks socks http ssh shadowtls anytls hysteria2 tuic snell masque naive sudoku wireguard) _ok=1
            for _n in $PM_INSTALL; do case "${_n,,}" in all|rec) ;; *) proto_exists "${_k[$_n]}" || _ok=0;; esac; done
