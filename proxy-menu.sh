@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.4.12"
+SCRIPT_VERSION="0.4.13"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -55,6 +55,8 @@ state_init() {
  "public_ipv4":"","public_ipv6":"","protocols":{}}
 JSON
     chmod 600 "$PM_STATE"
+  elif ! jq -e . "$PM_STATE" >/dev/null 2>&1; then
+    err "state.json 已损坏，菜单显示可能不准；请从备份恢复（菜单24）或检查 $PM_HOME/state-before-delete.json"
   fi
 }
 state_get() { jq -r "$1 // empty" "$PM_STATE" 2>/dev/null; }
@@ -109,7 +111,7 @@ install_deps() {
   [[ ${#need[@]} -eq 0 ]] && return 0
   info "安装依赖：${need[*]}"
   apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-    curl jq openssl unzip tar iproute2 nftables wireguard-tools socat qrencode ca-certificates python3 openssh-server
+    curl jq openssl unzip tar iproute2 nftables wireguard-tools socat qrencode ca-certificates python3
 }
 
 # ---------- 工具 ----------
@@ -373,9 +375,8 @@ download_verified() { # download_verified <url> <repo> <tag> <资产名> <输出
 }
 install_xray() {
   [[ -n "$XRAY_VERSION" ]] || resolve_versions
-  if [[ "${PM_FORCE_INSTALL:-0}" != "1" && -x "$XRAY_BIN" ]] && "$XRAY_BIN" version 2>/dev/null | head -1 | grep -q "$XRAY_VERSION"; then
-    return 0
-  fi
+  # 已有核心不静默升级，升级只走菜单23（带确认与回滚）
+  [[ "${PM_FORCE_INSTALL:-0}" != "1" && -x "$XRAY_BIN" ]] && return 0
   info "安装 Xray-core v$XRAY_VERSION"
   local name="Xray-linux-${ARCH_XRAY}.zip" tmp; tmp="$(mktemp -d)"
   download_verified "https://github.com/XTLS/Xray-core/releases/download/v${XRAY_VERSION}/$name" \
@@ -400,9 +401,7 @@ resolve_versions() {
 
 install_singbox() {
   [[ -n "$SINGBOX_VERSION" ]] || resolve_versions
-  if [[ "${PM_FORCE_INSTALL:-0}" != "1" && -x "$SINGBOX_BIN" ]] && "$SINGBOX_BIN" version 2>/dev/null | head -1 | grep -q "$SINGBOX_VERSION"; then
-    return 0
-  fi
+  [[ "${PM_FORCE_INSTALL:-0}" != "1" && -x "$SINGBOX_BIN" ]] && return 0
   info "安装 sing-box v$SINGBOX_VERSION"
   local name="sing-box-${SINGBOX_VERSION}-linux-${ARCH_SING}.tar.gz" tmp; tmp="$(mktemp -d)"
   download_verified "https://github.com/SagerNet/sing-box/releases/download/v${SINGBOX_VERSION}/$name" \
@@ -847,6 +846,68 @@ EOF
   chmod 600 "$PM_WG_CONF"
 }
 
+rebuild_aux() { # 恢复/换机后补建订阅、中转、续期、pmssh（缺了才建）
+  [[ "${PM_NO_SYSTEMD:-0}" == "1" ]] && return 0
+  if [[ -n "$(state_get '.sub_token')" && ! -f "$PM_SYSTEMD_DIR/proxy-menu-sub.service" ]]; then
+    local _sp; _sp="$(state_get '.sub_port')"
+    cat >"$PM_SYSTEMD_DIR/proxy-menu-sub.service" <<EOF
+[Unit]
+Description=proxy-menu subscription
+After=network.target
+[Service]
+ExecStart=/usr/bin/python3 $PM_HOME/sub_server.py $_sp $PM_HOME/sub $(sub_https_ready && echo 1 || echo 0)
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload 2>/dev/null || true; systemctl enable --now proxy-menu-sub >/dev/null 2>&1 || true
+  fi
+  if [[ -s "$PM_HOME/relay.txt" && -f "$PM_HOME/relay.nft" && ! -f "$PM_SYSTEMD_DIR/proxy-menu-relay.service" ]]; then
+    cat >"$PM_SYSTEMD_DIR/proxy-menu-relay.service" <<EOF
+[Unit]
+Description=proxy-menu relay
+After=network.target
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/nft -f $PM_HOME/relay.nft
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+EOF
+    sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || true
+    nft delete table inet proxy_menu_relay 2>/dev/null || true; nft -f "$PM_HOME/relay.nft" 2>/dev/null || true
+    systemctl daemon-reload 2>/dev/null || true; systemctl enable proxy-menu-relay >/dev/null 2>&1 || true
+  fi
+  if [[ -x "$PM_ACME_HOME/acme.sh" && ! -f "$PM_SYSTEMD_DIR/proxy-menu-cert.timer" ]]; then
+    cat >"$PM_SYSTEMD_DIR/proxy-menu-cert.service" <<EOF
+[Unit]
+Description=proxy-menu certificate renewal
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=$PM_ACME_HOME/acme.sh --cron --home $PM_ACME_HOME --config-home $PM_ACME_HOME/config
+EOF
+    cat >"$PM_SYSTEMD_DIR/proxy-menu-cert.timer" <<'EOF'
+[Unit]
+Description=Daily proxy-menu certificate renewal check
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+[Install]
+WantedBy=timers.target
+EOF
+    systemctl daemon-reload 2>/dev/null || true; systemctl enable --now proxy-menu-cert.timer >/dev/null 2>&1 || true
+  fi
+  if proto_exists ssh && ! id pmssh >/dev/null 2>&1; then
+    useradd -m -s /usr/sbin/nologin pmssh && touch "$PM_HOME/.pmssh_created" \
+      && printf 'pmssh:%s\n' "$(proto_get ssh password)" | chpasswd && info "已重建 pmssh 账号"
+  fi
+}
 apply_all() {
   write_units
   if has_any "${XRAY_PROTOS[@]}"; then
@@ -931,6 +992,7 @@ EOF
   fi
 
   if [[ -z "${PM_DEFER:-}" ]]; then
+    rebuild_aux
     apply_firewall
     # 订阅已生成则自动刷新内容，避免拉到旧节点
     [[ -n "$(state_get '.sub_token')" ]] && gen_subscription
@@ -1082,6 +1144,7 @@ add_shadowtls() {
 }
 add_ssh() {
   already ssh "SSH" && return 0
+  command -v /usr/sbin/sshd >/dev/null 2>&1 || { info "安装 openssh-server（仅 SSH 协议需要）"; apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openssh-server || { err "openssh-server 安装失败"; return 1; }; }
   warn "sing-box 的 SSH 只有出站（客户端），服务端用系统 OpenSSH 独立实例，不动你现有的 SSH 登录端口"
   local port pw; port="$(ask_port tcp "SSH")" || return 1
   pw="$(rand_pass)"
@@ -1526,7 +1589,7 @@ gen_subscription() { # 把节点链接打包成 base64 订阅文件（Rift 订�
   [[ -n "$token" ]] || { token="$(openssl rand -hex 16)"; state_set_str '.sub_token' "$token"; }
   port="$(state_get '.sub_port')"
   if [[ -z "$port" ]]; then
-    port=$((RANDOM % 40000 + 20000))
+    while :; do port=$((RANDOM % 40000 + 20000)); port_in_use tcp "$port" || break; done
     state_set '.sub_port' "$port"
   fi
   mkdir -p "$PM_HOME/sub"
@@ -1541,7 +1604,7 @@ setup_subscription() {
   if [[ -n "$(state_get '.sub_token')" ]]; then
     echo "1) 查看/轮换  2) 关闭订阅  0) 返回"
     case "$(ask '选择：')" in
-      2) systemctl disable --now proxy-menu-sub 2>/dev/null || true; state_set_str '.sub_token' ''; rm -rf "$PM_HOME/sub"; ok "订阅已关闭"; return ;;
+      2) systemctl disable --now proxy-menu-sub 2>/dev/null || true; state_set_str '.sub_token' ''; rm -rf "$PM_HOME/sub"; rm -f "$PM_HOME/links.txt"; ok "订阅已关闭"; return ;;
       0) return ;;
     esac
   fi
@@ -1696,12 +1759,14 @@ remove_proto() {
 }
 change_port() {
   local k net port; k="$(pick_installed)" || return 1
-  net="$(proto_get "$k" net)"; [[ "$net" == "both" ]] && net=tcp
+  net="$(proto_get "$k" net)"
   port="$(ask_port "$net" "${PROTO_NAMES[$k]:-$k}")" || return 1
+  cp "$PM_STATE" "$PM_HOME/state-before-change.json"
   local tmp; tmp="$(mktemp)"
   jq --arg k "$k" --argjson p "$port" '.protocols[$k].port = $p' "$PM_STATE" >"$tmp" \
     && mv "$tmp" "$PM_STATE" && chmod 600 "$PM_STATE"
-  apply_all && { ok "端口已改为 $port，记得更新客户端和安全组"; show_nodes; }
+  if apply_all; then ok "端口已改为 $port，记得更新客户端和安全组"; show_nodes
+  else cp "$PM_HOME/state-before-change.json" "$PM_STATE"; apply_all; err "改端口失败，已回滚原端口"; return 1; fi
 }
 change_target() {
   local k other target
@@ -1744,6 +1809,7 @@ backup_all() {
   ok "备份完成：$f（含密钥和证书，请存到安全处，不要放共享/云盘明文）"
 }
 restore_backup() {
+  case "$PM_HOME" in /etc/proxy-menu|/etc/proxy-menu/*) ;; *) err "PM_HOME=$PM_HOME 不是 /etc/proxy-menu，拒绝恢复（防误删）"; return 1 ;; esac
   local files=(/root/proxy-menu-backup-*.tar.gz)
   [[ -e "${files[0]}" ]] || { err "没找到 /root/proxy-menu-backup-*.tar.gz"; return 1; }
   local i=1 f
@@ -1765,9 +1831,14 @@ restore_backup() {
   if ! tar -xzf "$f" -C "$tmpd" || ! jq -e . "$tmpd/etc/proxy-menu/state.json" >/dev/null; then
     err "解包或 state.json 校验失败，未恢复，服务拉回"; rm -rf "$tmpd"; apply_all; return 1
   fi
-  find "$PM_HOME" -mindepth 1 -delete; cp -a "$tmpd/etc/proxy-menu/." "$PM_HOME/" || { err "恢复写入失败"; rm -rf "$tmpd"; return 1; }; rm -rf "$tmpd"; chmod 700 "$PM_HOME"
-  if apply_all; then ok "已恢复并生效"; self_check; print_ports_list
-  else err "恢复后生效失败，请看上面报错/菜单 32 日志"; return 1; fi
+  local bak="$PM_HOME.bak.$$"
+  rm -rf "$bak"; mv "$PM_HOME" "$bak" || { err "旧配置挪走失败，未恢复"; rm -rf "$tmpd"; apply_all; return 1; }
+  if ! mv "$tmpd/etc/proxy-menu" "$PM_HOME"; then
+    err "恢复写入失败，旧配置移回"; mv "$bak" "$PM_HOME"; rm -rf "$tmpd"; apply_all; return 1
+  fi
+  rm -rf "$tmpd"; chmod 700 "$PM_HOME"
+  if apply_all; then rm -rf "$bak"; ok "已恢复并生效"; self_check; print_ports_list
+  else err "恢复后生效失败，旧配置移回并重新生效"; rm -rf "$PM_HOME"; mv "$bak" "$PM_HOME"; apply_all; return 1; fi
 }
 backup_menu() {
   if [[ -z "$(installed_keys)" && -z "$(state_get '.domain')" && -t 0 ]]; then
@@ -2062,7 +2133,7 @@ install_shortcut() {
   if [[ "$0" != "/usr/local/bin/proxy-menu" && -f "$0" ]]; then
     local _old; _old="$(grep -oE 'SCRIPT_VERSION="[0-9.]+"' /usr/local/bin/proxy-menu 2>/dev/null | cut -d'"' -f2)"
     if [[ -n "$_old" ]] && [[ "$(printf '%s\n%s\n' "$_old" "$SCRIPT_VERSION" | sort -V | tail -1)" == "$_old" && "$_old" != "$SCRIPT_VERSION" ]]; then :; elif ! cmp -s "$0" /usr/local/bin/proxy-menu; then cp "$0" /usr/local/bin/proxy-menu 2>/dev/null && chmod +x /usr/local/bin/proxy-menu && \
-      ln -sf /usr/local/bin/proxy-menu /usr/local/bin/pm 2>/dev/null; info "已装快捷命令：以后敲 pm 回菜单"; fi
+      if [[ ! -e /usr/local/bin/pm || "$(readlink /usr/local/bin/pm 2>/dev/null)" == "/usr/local/bin/proxy-menu" ]]; then ln -sf /usr/local/bin/proxy-menu /usr/local/bin/pm 2>/dev/null; info "已装快捷命令：以后敲 pm 回菜单"; else warn "已有同名 pm 命令，未覆盖；回菜单敲 proxy-menu"; fi; fi
   fi
 }
 menu() {
@@ -2071,7 +2142,7 @@ menu() {
     ( curl -fsSL --max-time 5 https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main/proxy-menu.sh 2>/dev/null | grep -oE 'SCRIPT_VERSION="[0-9.]+"' | head -1 | cut -d'"' -f2 >"$_vf.tmp" && mv "$_vf.tmp" "$_vf" ) >/dev/null 2>&1 &
   fi
   local _lv; _lv="$(cat "$_vf" 2>/dev/null)"
-  [[ -n "$_lv" && "$_lv" != "$SCRIPT_VERSION" ]] && echo "有新版脚本 v$_lv（当前 v$SCRIPT_VERSION），菜单31更新"
+  if [[ -n "$_lv" && "$_lv" != "$SCRIPT_VERSION" && "$(printf '%s\n%s\n' "$SCRIPT_VERSION" "$_lv" | sort -V | tail -1)" == "$_lv" ]]; then echo "有新版脚本 v$_lv（当前 v$SCRIPT_VERSION），菜单31更新"; fi
   install_shortcut; if [[ -f /usr/local/bin/proxy-menu ]] && { [[ ! -e /usr/local/bin/pm ]] || [[ "$(readlink /usr/local/bin/pm 2>/dev/null)" == "/usr/local/bin/proxy-menu" ]]; }; then ln -sf /usr/local/bin/proxy-menu /usr/local/bin/pm 2>/dev/null; fi
   if [[ -z "$(installed_keys)" && -t 0 && -z "${PM_INSTALL:-}" && -z "${PM_WIZARD:-}" && ! -f "$PM_HOME/.wizard_done" ]]; then touch "$PM_HOME/.wizard_done" 2>/dev/null;
     echo "${c_cyn}第一次使用，选一种开始方式：${c_off}"
