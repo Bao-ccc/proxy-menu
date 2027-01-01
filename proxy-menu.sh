@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.4.11"
+SCRIPT_VERSION="0.4.12"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -1268,7 +1268,7 @@ show_nodes() {
   fi
   if proto_exists masque; then
     local p; p="$(jq -c .protocols.masque "$PM_STATE")"
-    links+=("masque://$(jq -r .username <<<"$p"):$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&allowInsecure=${ins}#PM-MASQUE")
+    links+=("masque://$(jq -r .username <<<"$p"):$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&allowInsecure=${ins}&mtu=1280#PM-MASQUE")
   fi
 
   links=("${links[@]//#PM-/#$mn-}")
@@ -1308,7 +1308,7 @@ EOF
       --arg user "$(jq -r .username <<<"$p")" --arg pw "$(jq -r .password <<<"$p")" \
       --argjson ins "$([[ "$ins" == "1" ]] && echo true || echo false)" \
       '{endpoints:[{type:"masque-client",tag:"masque-out",server:$host,
-        server_port:$port,username:$user,password:$pw,
+        server_port:$port,username:$user,password:$pw,mtu:1280,
         tls:{enabled:true,server_name:$host,insecure:$ins}}]}'
   fi
 
