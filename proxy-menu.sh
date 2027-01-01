@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.4.21"
+SCRIPT_VERSION="0.4.22"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -1435,6 +1435,7 @@ EOF
     alpn: [h3]
     obfs: salamander
     obfs-password: $(jq -r .obfs_password <<<"$p")
+$( [[ -n "$(jq -r '.hop // empty' <<<"$p")" ]] && printf '    ports: "%s"\n' "$(jq -r .hop <<<"$p")" )
 EOF
   fi
   if proto_exists anytls; then local p; p="$(jq -c .protocols.anytls "$PM_STATE")"
@@ -1447,6 +1448,7 @@ EOF
     sni: $host
     skip-cert-verify: $skip
     client-fingerprint: chrome
+    alpn: [h2, http/1.1]
     udp: true
 EOF
   fi
@@ -1460,6 +1462,7 @@ EOF
     sni: $host
     skip-cert-verify: $skip
     client-fingerprint: chrome
+    alpn: [h2, http/1.1]
     udp: true
 EOF
   fi
@@ -1489,6 +1492,7 @@ EOF
     skip-cert-verify: $skip
     servername: $host
     client-fingerprint: chrome
+    alpn: [h2, http/1.1]
     network: ws
     ws-opts:
       path: $(jq -r .path <<<"$p")
@@ -1507,6 +1511,7 @@ EOF
     alpn: [h3]
     skip-cert-verify: $skip
     congestion-controller: bbr
+    udp-relay-mode: native
 EOF
   fi
   if proto_exists snell; then local p; p="$(jq -c .protocols.snell "$PM_STATE")"
@@ -1578,12 +1583,15 @@ EOF
     server-key: "$(jq -r .server_public <<<"$sp")"
     table-type: prefer_ascii
     padding-rate: 0.1
+    udp-mode: on
     # 服务端同端口同时接受无伪装与 HTTP 伪装；开伪装加下面两行：
     # httpmask:
     #   disable: false
 EOF
   fi
   proto_exists naive && warn "Naive 的 mihomo 不支持，请用分享链接导入 sing-box 系客户端（Rift 等）"
+  proto_exists masque && warn "MASQUE 的 mihomo 不支持，请用菜单18的客户端 JSON 片段导入 sing-box 系客户端（Rift 等）"
+  proto_exists wireguard && warn "WireGuard 无 mihomo 片段，请用菜单18的 pm-wg.conf 配置导入"
   proto_exists vless_xhttp && warn "VLESS-XHTTP 的 mihomo 片段请用分享链接导入（各版本 xhttp 字段不一）"
 }
 
