@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.4.20"
+SCRIPT_VERSION="0.4.21"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -1274,7 +1274,7 @@ show_nodes() {
   fi
   if proto_exists vless_xhttp; then
     local p; p="$(jq -c .protocols.vless_xhttp "$PM_STATE")"
-    links+=("vless://$(jq -r .uuid <<<"$p")@${v4}:$(jq -r .port <<<"$p")?encryption=none&security=reality&sni=$(jq -r .target <<<"$p")&fp=chrome&pbk=$(jq -r .public_key <<<"$p")&sid=$(jq -r .short_id <<<"$p")&type=xhttp&path=$(urlenc "$(jq -r .path <<<"$p")")&mode=auto#PM-VLESS-XHTTP")
+    links+=("vless://$(jq -r .uuid <<<"$p")@${v4}:$(jq -r .port <<<"$p")?encryption=none&security=reality&sni=$(jq -r .target <<<"$p")&fp=chrome&pbk=$(jq -r .public_key <<<"$p")&sid=$(jq -r .short_id <<<"$p")&type=xhttp&host=$(jq -r .target <<<"$p")&path=$(urlenc "$(jq -r .path <<<"$p")")&mode=auto#PM-VLESS-XHTTP")
   fi
   if proto_exists hysteria2; then
     local p; p="$(jq -c .protocols.hysteria2 "$PM_STATE")"
@@ -1282,11 +1282,11 @@ show_nodes() {
   fi
   if proto_exists anytls; then
     local p; p="$(jq -c .protocols.anytls "$PM_STATE")"
-    links+=("anytls://$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&insecure=${ins}&allowInsecure=${ins}&fp=chrome#PM-AnyTLS")
+    links+=("anytls://$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&insecure=${ins}&allowInsecure=${ins}&fp=chrome&alpn=h2%2Chttp%2F1.1#PM-AnyTLS")
   fi
   if proto_exists trojan; then
     local p; p="$(jq -c .protocols.trojan "$PM_STATE")"
-    links+=("trojan://$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&allowInsecure=${ins}&insecure=${ins}&type=tcp&security=tls&fp=chrome#PM-Trojan")
+    links+=("trojan://$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&allowInsecure=${ins}&insecure=${ins}&type=tcp&security=tls&fp=chrome&alpn=h2%2Chttp%2F1.1#PM-Trojan")
   fi
   if proto_exists shadowsocks; then
     local p; p="$(jq -c .protocols.shadowsocks "$PM_STATE")"
@@ -1446,6 +1446,7 @@ EOF
     password: $(jq -r .password <<<"$p")
     sni: $host
     skip-cert-verify: $skip
+    client-fingerprint: chrome
     udp: true
 EOF
   fi
@@ -1458,6 +1459,7 @@ EOF
     password: $(jq -r .password <<<"$p")
     sni: $host
     skip-cert-verify: $skip
+    client-fingerprint: chrome
     udp: true
 EOF
   fi
@@ -1486,6 +1488,7 @@ EOF
     tls: true
     skip-cert-verify: $skip
     servername: $host
+    client-fingerprint: chrome
     network: ws
     ws-opts:
       path: $(jq -r .path <<<"$p")
