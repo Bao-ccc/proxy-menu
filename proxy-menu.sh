@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.4.18"
+SCRIPT_VERSION="0.4.19"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -2174,6 +2174,18 @@ install_shortcut() {
   fi
 }
 menu() {
+  if [[ -t 0 && -z "${PM_INSTALL:-}" && -n "$(installed_keys)" ]]; then
+    local _k _port _net _flags _down=""
+    for _k in $(installed_keys); do
+      _port="$(proto_get "$_k" port)"; _net="$(proto_get "$_k" net)"
+      _flags="t"; [[ "$_net" == "udp" ]] && _flags="u"; [[ "$_net" == "both" ]] && _flags="tu"
+      ss -ln"$_flags" 2>/dev/null | grep -qE "[:.]${_port} " || _down="$_down ${PROTO_NAMES[$_k]:-$_k}"
+    done
+    if [[ -n "$_down" ]]; then
+      warn "有协议没在监听：$_down（上次安装可能被打断）"
+      [[ "$(ask '现在重新生效？[回车是/n否] ')" =~ ^[Nn]$ ]] || apply_all
+    fi
+  fi
   local _vf="$PM_HOME/.latest_version" _now; _now=$(date +%s)
   if [[ ! -f "$_vf" ]] || (( _now - $(stat -c %Y "$_vf" 2>/dev/null || echo 0) > 3600 )); then
     ( curl -fsSL --max-time 5 https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main/proxy-menu.sh 2>/dev/null | grep -oE 'SCRIPT_VERSION="[0-9.]+"' | head -1 | cut -d'"' -f2 >"$_vf.tmp" && mv "$_vf.tmp" "$_vf" ) >/dev/null 2>&1 &
@@ -2274,6 +2286,12 @@ MENU
       if (( ! valid )); then warn "多选只能选 1-17 的协议，管理项请单独选"; continue; fi
       choice="$dedup"; PM_BATCH=1; PM_DEFER=1
       [[ "$(ask '全部随机端口+自动目标？（随机端口需在云安全组逐个放行）[回车是/n否] ')" =~ ^[Nn]$ ]] || PM_AUTO=1
+      if [[ -n "${PM_AUTO:-}" ]] && ! cert_ready; then
+        case " $choice " in *" 3 "*|*" 4 "*|*" 10 "*|*" 11 "*|*" 12 "*|*" 14 "*|*" 15 "*)
+          info "批量含需证书协议，先把证书定下来，后面全自动"
+          ensure_cert || warn "证书未就绪，需证书的协议可能装不上" ;;
+        esac
+      fi
     fi
     local one _snap="" _rc=0
     [[ -n "${PM_BATCH:-}" ]] && { _snap="$(mktemp)"; cp "$PM_STATE" "$_snap"; }
