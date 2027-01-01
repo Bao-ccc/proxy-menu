@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.4.16"
+SCRIPT_VERSION="0.4.17"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -1278,15 +1278,15 @@ show_nodes() {
   fi
   if proto_exists hysteria2; then
     local p; p="$(jq -c .protocols.hysteria2 "$PM_STATE")"
-    links+=("hysteria2://$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&insecure=${ins}&alpn=h3&obfs=salamander&obfs-password=$(jq -r .obfs_password <<<"$p")$( [[ -n "$(jq -r '.hop // empty' <<<"$p")" ]] && printf '&mport=%s' "$(jq -r .hop <<<"$p")" )#PM-Hysteria2")
+    links+=("hysteria2://$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&insecure=${ins}&allowInsecure=${ins}&alpn=h3&obfs=salamander&obfs-password=$(jq -r .obfs_password <<<"$p")$( [[ -n "$(jq -r '.hop // empty' <<<"$p")" ]] && printf '&mport=%s' "$(jq -r .hop <<<"$p")" )#PM-Hysteria2")
   fi
   if proto_exists anytls; then
     local p; p="$(jq -c .protocols.anytls "$PM_STATE")"
-    links+=("anytls://$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&insecure=${ins}#PM-AnyTLS")
+    links+=("anytls://$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&insecure=${ins}&allowInsecure=${ins}#PM-AnyTLS")
   fi
   if proto_exists trojan; then
     local p; p="$(jq -c .protocols.trojan "$PM_STATE")"
-    links+=("trojan://$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&allowInsecure=${ins}&type=tcp&security=tls#PM-Trojan")
+    links+=("trojan://$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&allowInsecure=${ins}&insecure=${ins}&type=tcp&security=tls#PM-Trojan")
   fi
   if proto_exists shadowsocks; then
     local p; p="$(jq -c .protocols.shadowsocks "$PM_STATE")"
@@ -1299,7 +1299,7 @@ show_nodes() {
       --arg host "$host" --arg ps "$mn-VMess" \
       '{v:"2",ps:$ps,add:$add,port:($port|tostring),id:$id,aid:"0",
         scy:"auto",net:"ws",type:"none",host:$host,path:$path,tls:"tls",
-        sni:$host,alpn:""}' | base64 -w0)"
+        sni:$host,alpn:"h2,http/1.1"}' | base64 -w0)"
     links+=("vmess://$vj")
   fi
   if proto_exists socks; then
@@ -1320,7 +1320,7 @@ show_nodes() {
   fi
   if proto_exists tuic; then
     local p; p="$(jq -c .protocols.tuic "$PM_STATE")"
-    links+=("tuic://$(jq -r .uuid <<<"$p"):$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&alpn=h3&congestion_control=bbr&allow_insecure=${ins}#PM-TUIC")
+    links+=("tuic://$(jq -r .uuid <<<"$p"):$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&alpn=h3&congestion_control=bbr&udp_relay_mode=native&allow_insecure=${ins}&allowInsecure=${ins}&insecure=${ins}#PM-TUIC")
   fi
   if proto_exists snell; then
     local p; p="$(jq -c .protocols.snell "$PM_STATE")"
@@ -1332,7 +1332,7 @@ show_nodes() {
   fi
   if proto_exists masque; then
     local p; p="$(jq -c .protocols.masque "$PM_STATE")"
-    links+=("masque://$(jq -r .username <<<"$p"):$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&allowInsecure=${ins}&mtu=1280#PM-MASQUE")
+    links+=("masque://$(jq -r .username <<<"$p"):$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&allowInsecure=${ins}&insecure=${ins}&mtu=1280&version=3#PM-MASQUE")
   fi
 
   links=("${links[@]//#PM-/#$mn-}")
@@ -1347,6 +1347,7 @@ show_nodes() {
 [Interface]
 PrivateKey = $(jq -r .client_private <<<"$p")
 Address = $wgaddr
+MTU = 1280
 DNS = 223.5.5.5, 1.1.1.1
 
 [Peer]
@@ -1360,8 +1361,8 @@ EOF
   if proto_exists sudoku; then
     local sp; sp="$(jq -c .protocols.sudoku "$PM_STATE")"
     local payload
-    echo "Sudoku v2（无伪装）: sudoku://$(jq -r .user_private <<<"$sp")@$host:$(jq -r .port <<<"$sp")?server_key=$(jq -r .server_public <<<"$sp")&httpmask_disable=true&padding_rate=0.1#$mn-Sudoku"
-    echo; echo "Sudoku v2（HTTP 伪装）: sudoku://$(jq -r .user_private <<<"$sp")@$host:$(jq -r .port <<<"$sp")?server_key=$(jq -r .server_public <<<"$sp")&httpmask_disable=false&padding_rate=0.1#$mn-Sudoku-HTTP"
+    echo "Sudoku v2（无伪装）: sudoku://$(jq -r .user_private <<<"$sp")@$host:$(jq -r .port <<<"$sp")?server_key=$(jq -r .server_public <<<"$sp")&httpmask_disable=true&padding_rate=0.1&table_type=prefer_ascii&udp_mode=on#$mn-Sudoku"
+    echo; echo "Sudoku v2（HTTP 伪装）: sudoku://$(jq -r .user_private <<<"$sp")@$host:$(jq -r .port <<<"$sp")?server_key=$(jq -r .server_public <<<"$sp")&httpmask_disable=false&padding_rate=0.1&table_type=prefer_ascii&udp_mode=on#$mn-Sudoku-HTTP"
     echo "  服务器 $host  端口 $(jq -r .port <<<"$sp")  表格类型 prefer_ascii  填充率 0.1  UDP on"
   fi
 
@@ -1372,7 +1373,7 @@ EOF
       --arg user "$(jq -r .username <<<"$p")" --arg pw "$(jq -r .password <<<"$p")" \
       --argjson ins "$([[ "$ins" == "1" ]] && echo true || echo false)" \
       '{endpoints:[{type:"masque-client",tag:"masque-out",server:$host,
-        server_port:$port,username:$user,password:$pw,mtu:1280,
+        server_port:$port,username:$user,password:$pw,mtu:1280,version:[3],
         tls:{enabled:true,server_name:$host,insecure:$ins}}]}'
   fi
 
