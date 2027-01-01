@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.4.19"
+SCRIPT_VERSION="0.4.20"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -1282,11 +1282,11 @@ show_nodes() {
   fi
   if proto_exists anytls; then
     local p; p="$(jq -c .protocols.anytls "$PM_STATE")"
-    links+=("anytls://$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&insecure=${ins}&allowInsecure=${ins}#PM-AnyTLS")
+    links+=("anytls://$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&insecure=${ins}&allowInsecure=${ins}&fp=chrome#PM-AnyTLS")
   fi
   if proto_exists trojan; then
     local p; p="$(jq -c .protocols.trojan "$PM_STATE")"
-    links+=("trojan://$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&allowInsecure=${ins}&insecure=${ins}&type=tcp&security=tls#PM-Trojan")
+    links+=("trojan://$(jq -r .password <<<"$p")@${host}:$(jq -r .port <<<"$p")?sni=${host}&allowInsecure=${ins}&insecure=${ins}&type=tcp&security=tls&fp=chrome#PM-Trojan")
   fi
   if proto_exists shadowsocks; then
     local p; p="$(jq -c .protocols.shadowsocks "$PM_STATE")"
@@ -1300,7 +1300,7 @@ show_nodes() {
       --argjson allowInsecure "$([[ "$ins" == "1" ]] && echo true || echo false)" \
       '{v:"2",ps:$ps,add:$add,port:($port|tostring),id:$id,aid:"0",
         scy:"auto",net:"ws",type:"none",host:$host,path:$path,tls:"tls",
-        sni:$host,alpn:"h2,http/1.1",allowInsecure:$allowInsecure}' | base64 -w0)"
+        sni:$host,alpn:"h2,http/1.1",fp:"chrome",allowInsecure:$allowInsecure}' | base64 -w0)"
     links+=("vmess://$vj")
   fi
   if proto_exists socks; then
