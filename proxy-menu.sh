@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.4.13"
+SCRIPT_VERSION="0.4.14"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -42,7 +42,7 @@ info()  { printf '%s[*]%s %s\n' "$c_cyn" "$c_off" "$*"; }
 ok()    { printf '%s[✓]%s %s\n' "$c_grn" "$c_off" "$*"; }
 warn()  { printf '%s[!]%s %s\n' "$c_yel" "$c_off" "$*" >&2; }
 err()   { printf '%s[x]%s %s\n' "$c_red" "$c_off" "$*" >&2; }
-ask()   { local p="$1" v; read -r -p "$p" v || exit 0; printf '%s' "$v"; }
+ask()   { local p="$1" v; if ! read -r -p "$p" v; then [[ -n "${PM_INSTALL:-}" ]] && exit 1; exit 0; fi; printf '%s' "$v"; }
 ask_secret() { local p="$1" v; read -r -s -p "$p" v; echo >&2; printf '%s' "$v"; }
 
 # ---------- 状态 ----------
@@ -162,6 +162,7 @@ random_port() { # random_port <tcp|udp>
 }
 ask_port() { # ask_port <tcp|udp> <协议名> -> 输出端口
   local proto="$1" name="$2" input port
+  if [[ -n "${PM_REINSTALL_PORT:-}" ]]; then printf '%s' "$PM_REINSTALL_PORT"; return 0; fi
   if [[ -n "${PM_AUTO:-}" ]]; then random_port "$proto"; return; fi
   while true; do
     input="$(ask "$name 端口（回车/r=随机 10000-65535，填数字=自定义）：")"
@@ -201,6 +202,7 @@ target_warn() {
   esac
 }
 pick_target() { # pick_target <已用目标(可空)> -> 输出域名
+  if [[ -n "${PM_REINSTALL_TARGET:-}" ]]; then printf '%s' "$PM_REINSTALL_TARGET"; return 0; fi
   local exclude="${1:-}" input d ms best="" best_ms=999999; local -a cand=() cand_ms=()
   if [[ -n "${PM_AUTO:-}" ]]; then input=""; else
   input="$(ask '伪装目标域名（回车=候选池自动实测选最快的，填域名=用你的）：')"
@@ -1849,10 +1851,18 @@ backup_menu() {
 }
 self_update() {
   [[ "$(ask "当前 v$SCRIPT_VERSION，从 GitHub 拉最新版脚本并重启菜单？[回车是/n否] ")" =~ ^([Yy]|)$ ]] || return 0
-  local tmp target; tmp="$(mktemp)"
+  warn "更新来源为 GitHub 仓库 Bao-ccc/proxy-menu（无签名校验，仓库被攻破则更新有风险）"
+  local tmp target sha ver; tmp="$(mktemp)"
   target="/usr/local/bin/proxy-menu"
-  curl -fsSL https://raw.githubusercontent.com/Bao-ccc/proxy-menu/main/proxy-menu.sh -o "$tmp" \
+  sha="$(curl -fsSL --max-time 15 https://api.github.com/repos/Bao-ccc/proxy-menu/commits/main 2>/dev/null | jq -r '.sha // empty')"
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { err "拿不到仓库最新提交号，未更新"; rm -f "$tmp"; return 1; }
+  curl -fsSL "https://raw.githubusercontent.com/Bao-ccc/proxy-menu/$sha/proxy-menu.sh" -o "$tmp" \
     && bash -n "$tmp" || { err "下载或校验失败，未更新"; rm -f "$tmp"; return 1; }
+  ver="$(grep -oE 'SCRIPT_VERSION="[0-9.]+"' "$tmp" | head -1 | cut -d'"' -f2)"
+  info "将更新到 v$ver（提交 ${sha:0:7}，sha256 $(sha256sum "$tmp" | cut -c1-16)…）"
+  if [[ -z "$ver" || "$(printf '%s\n%s\n' "$SCRIPT_VERSION" "$ver" | sort -V | tail -1)" != "$ver" ]]; then
+    err "线上版本 v$ver 不比当前 v$SCRIPT_VERSION 新，未更新"; rm -f "$tmp"; return 1
+  fi
   [[ -f "$target" ]] && cp "$target" "$target.bak"
   cp "$tmp" "$target" && chmod +x "$target" || { err "写入 $target 失败，未更新"; rm -f "$tmp"; return 1; }
   rm -f "$tmp"
@@ -2039,9 +2049,35 @@ EOF
     fi
   fi
 }
+reinstall_proto() {
+  local k; k="$(pick_installed)" || return 1
+  [[ "$(ask "确认重装 ${PROTO_NAMES[$k]:-$k}？原端口保留、密钥重新生成、旧链接失效。输入1确认，回车取消 ")" =~ ^1$ ]] || return 0
+  local port target; port="$(proto_get "$k" port)"; target="$(proto_get "$k" target)"
+  cp "$PM_STATE" "$PM_HOME/state-before-reinstall.json"
+  proto_del "$k"
+  local rc=0
+  PM_REINSTALL_PORT="$port" PM_REINSTALL_TARGET="$target"
+  case "$k" in
+    vless_vision) add_vless vision ;; vless_xhttp) add_vless xhttp ;;
+    vmess) add_vmess ;; trojan) add_tls_proto trojan Trojan tcp ;;
+    shadowsocks) add_shadowsocks ;; socks) add_auth_proto socks ;;
+    http) add_auth_proto http ;; ssh) add_ssh ;;
+    shadowtls) add_shadowtls ;; anytls) add_tls_proto anytls AnyTLS tcp ;;
+    hysteria2) add_tls_proto hysteria2 Hysteria2 udp ;; tuic) add_tuic ;;
+    snell) add_snell ;; masque) add_masque ;; naive) add_naive ;;
+    sudoku) add_sudoku ;; wireguard) add_wireguard ;;
+    *) rc=1 ;;
+  esac || rc=$?
+  PM_REINSTALL_PORT=""; PM_REINSTALL_TARGET=""
+  if (( rc != 0 )) || ! proto_exists "$k"; then
+    cp "$PM_HOME/state-before-reinstall.json" "$PM_STATE"; apply_all
+    err "重装失败，已恢复原配置"; return 1
+  fi
+  ok "${PROTO_NAMES[$k]:-$k} 已重装（端口 $port 不变，新链接见菜单18）"
+}
 installed_menu() {
   local k; for k in $(installed_keys); do echo "  ${PROTO_NAMES[$k]:-$k} $(state_get ".protocols.$k.port")"; done
-  echo "1查看链接 2改端口 3删除 4重新生效 0返回"; case "$(ask '选择：')" in 1) show_nodes ;; 2) change_port ;; 3) remove_proto ;; 4) apply_all ;; esac
+  echo "1查看链接 2改端口 3删除 4重装 5重新生效 0返回"; case "$(ask '选择：')" in 1) show_nodes ;; 2) change_port ;; 3) remove_proto ;; 4) reinstall_proto ;; 5) apply_all ;; esac
 }
 cert_menu() {
   echo "证书：$(state_get '.domain') 到期 $(cert_expiry)"
@@ -2214,7 +2250,7 @@ ${c_yel}-- 管理 --${c_off}
   0) 退出   多选：编号空格隔开，如 1 11 16；all=一键全装 · rec=推荐★
 MENU
     fi
-    local choice; read -r -p '选择 [ 0 - 35 / all ]: ' choice || { [[ -n "${PM_WIZARD:-}" ]] && return 0; exit 0; }
+    local choice; read -r -p '选择 [ 0 - 35 / all ]: ' choice || { [[ -n "${PM_INSTALL:-}" ]] && exit 1; [[ -n "${PM_WIZARD:-}" ]] && return 0; exit 0; }
     choice="${choice//,/ }"
     if [[ "${choice,,}" == "rec" || "$choice" == "推荐" ]]; then choice="1 11 10"; fi
     if [[ "${choice,,}" == "all" || "${choice,,}" == "a" || "$choice" == "全部" ]]; then
@@ -2238,9 +2274,11 @@ MENU
       choice="$dedup"; PM_BATCH=1; PM_DEFER=1
       [[ "$(ask '全部随机端口+自动目标？（随机端口需在云安全组逐个放行）[回车是/n否] ')" =~ ^[Nn]$ ]] || PM_AUTO=1
     fi
-    local one
+    local one _snap="" _rc=0
+    [[ -n "${PM_BATCH:-}" ]] && { _snap="$(mktemp)"; cp "$PM_STATE" "$_snap"; }
     for one in $choice; do
     [[ "$one" =~ ^[0-9]+$ ]] && one=$((10#$one))
+    [[ "$one" =~ ^[0-9]+$ ]] && (( one>=1 && one<=17 )) && cp "$PM_STATE" "$PM_HOME/state-before-add.json"
     case "$one" in
       1) add_vless vision ;; 2) add_vless xhttp ;;
       3) add_vmess ;; 4) add_tls_proto trojan Trojan tcp ;;
@@ -2262,10 +2300,21 @@ MENU
          fi; echo '下次敲 pm 回来'; exit 0 ;;
       *) warn "选择无效：$one" ;;
     esac
+    _rc=$?
+    if [[ "$one" =~ ^[0-9]+$ ]] && (( one>=1 && one<=17 && _rc!=0 )) && [[ -f "$PM_HOME/state-before-add.json" ]]; then
+      cp "$PM_HOME/state-before-add.json" "$PM_STATE"
+      [[ -z "${PM_DEFER:-}" ]] && apply_all
+      warn "编号 $one 安装失败，已回滚到安装前状态"
+    fi
     done
     if [[ -n "${PM_BATCH:-}" ]]; then
       PM_BATCH=""; PM_DEFER=""; PM_AUTO=""
-      apply_all || warn "统一生效失败，请看上面报错"
+      if ! apply_all; then
+        warn "统一生效失败，回滚到批量安装前状态"
+        [[ -n "$_snap" && -f "$_snap" ]] && { cp "$_snap" "$PM_STATE"; apply_all; }
+        [[ -n "${PM_INSTALL:-}" ]] && exit 1
+      fi
+      [[ -n "$_snap" ]] && rm -f "$_snap"
       local keys=(x vless_vision vless_xhttp vmess trojan shadowsocks socks http ssh shadowtls anytls hysteria2 tuic snell masque naive sudoku wireguard)
       local missing=""
       for one in $choice; do proto_exists "${keys[$one]}" || missing="$missing $one"; done
@@ -2294,6 +2343,12 @@ main() {
       if [[ -n "${PM_INSTALL:-}" ]]; then
         for n in $PM_INSTALL; do case "${n,,}" in all|rec) ;; [1-9]|1[0-7]) ;; *) echo "PM_INSTALL invalid: $n" >&2; exit 2;; esac; done
         printf '%s
+
+
+
+
+
+
 
 
 0
