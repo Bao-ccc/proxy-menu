@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.4.23"
+SCRIPT_VERSION="0.4.24"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -1261,11 +1261,23 @@ finish_screen() {
   echo "接下来：1) 复制上面链接导入客户端 2) 云安全组放行上面端口 3) 连不上菜单27体检"
   [[ -t 0 ]] && { read -rp "按回车返回菜单..." _ || true; }
 }
+machine_name() { # 清洗后的机器名：节点链接/订阅/mihomo 片段/菜单头共用
+  local mn; mn="$(state_get '.machine_name')"; [[ -n "$mn" ]] || mn="$(hostname -s 2>/dev/null || echo PM)"
+  mn="${mn//[^A-Za-z0-9._-]/-}"; mn="${mn:0:24}"; mn="${mn##[-.]}"; mn="${mn%%[-.]}"
+  [[ -n "$mn" ]] || mn="PM"; echo "$mn"
+}
+rename_machine() {
+  echo "当前机器名：$(machine_name)（节点名前缀，如 Alphabps-VLESS）"
+  local n; n="$(ask '新机器名（商家名等，回车取消）：')"
+  [[ -n "$n" ]] || { info "已取消"; return 0; }
+  state_set_str '.machine_name' "$n"
+  [[ -n "$(state_get '.sub_token')" ]] && gen_subscription
+  ok "机器名已改为 $(machine_name)，订阅已重新生成（地址不变，再拉一次生效）"
+}
 show_nodes() {
   local host v4 v6 ins mn; host="$(node_host)"; v4="$(state_get '.public_ipv4')"
   v6="$(state_get '.public_ipv6')"; ins="$(insecure_flag)"
-  mn="$(state_get '.machine_name')"; [[ -n "$mn" ]] || mn="$(hostname -s 2>/dev/null || echo PM)"
-  mn="${mn//[^A-Za-z0-9._-]/-}"; [[ -n "$mn" ]] || mn="PM"
+  mn="$(machine_name)"
   echo; echo "========== 节点信息（请妥善保存，含密钥）=========="
   local links=()
   if proto_exists vless_vision; then
@@ -1398,8 +1410,7 @@ show_nodes_pick() {
   else show_nodes; fi
 }
 show_mihomo() {
-  local mn; mn="$(state_get '.machine_name')"; [[ -n "$mn" ]] || mn="$(hostname -s 2>/dev/null || echo PM)"
-  mn="${mn//[^A-Za-z0-9._-]/-}"; [[ -n "$mn" ]] || mn="PM"
+  local mn; mn="$(machine_name)"
   _show_mihomo_raw | sed "s/name: PM-/name: $mn-/g"
 }
 _show_mihomo_raw() {
@@ -1615,13 +1626,17 @@ gen_subscription() { # 把节点链接打包成 base64 订阅文件（Rift 订�
   chmod 600 "$PM_HOME/sub/$token.txt" "$PM_HOME/links.txt"
 }
 setup_subscription() {
+  echo "机器名：$(machine_name)"
   if [[ -n "$(state_get '.sub_token')" ]]; then
-    echo "1) 查看/轮换  2) 关闭订阅  0) 返回"
-    case "$(ask '选择：')" in
-      2) systemctl disable --now proxy-menu-sub 2>/dev/null || true; state_set_str '.sub_token' ''; rm -rf "$PM_HOME/sub"; rm -f "$PM_HOME/links.txt"; ok "订阅已关闭"; return ;;
-      0) return ;;
-    esac
+    echo "1) 查看/轮换订阅  2) 关闭订阅  3) 改机器名  0) 返回"
+  else
+    echo "1) 开启订阅  3) 改机器名  0) 返回"
   fi
+  case "$(ask '选择：')" in
+    2) [[ -n "$(state_get '.sub_token')" ]] && { systemctl disable --now proxy-menu-sub 2>/dev/null || true; state_set_str '.sub_token' ''; rm -rf "$PM_HOME/sub"; rm -f "$PM_HOME/links.txt"; ok "订阅已关闭"; }; return ;;
+    3) rename_machine; return ;;
+    0) return ;;
+  esac
   if ! sub_https_ready; then
     warn "无域名证书，订阅将走明文 HTTP，全部节点密钥明文过网"
     [[ "$(ask '仍要开启明文订阅？输入1确认，回车取消 ')" =~ ^1$ ]] || { info "已取消"; return 0; }
@@ -1974,6 +1989,9 @@ selftest() {
     && grep -q 'ports: "20000-30000"' <<<"$mihomo_out" && grep -q 'hop-interval: 30' <<<"$mihomo_out" \
     && grep -q 'udp-mode: on' <<<"$mihomo_out" && grep -qE 'name: .+-Sudoku$' <<<"$mihomo_out" \
     && ok "节点链接与 mihomo 片段字段完整（Hy2 跳跃/Sudoku）" || { err "链接/片段字段缺失"; return 1; }
+  state_set_str '.machine_name' 'Test VPS #1'
+  [[ "$(machine_name)" == "Test-VPS--1" ]] && grep -q 'Test-VPS--1-' <<<"$(show_nodes </dev/null)" \
+    && ok "机器名清洗一致（链接/片段/菜单头）" || { err "机器名清洗不一致"; return 1; }
   ok "自测通过"
 }
 
@@ -1991,7 +2009,7 @@ show_header() { # 菜单顶部精简状态（3-4 行），详细看菜单 27
   local ip4 ip6 dom
   ip4="$(state_get '.public_ipv4')"; ip6="$(state_get '.public_ipv6')"
   dom="$(state_get '.domain')"
-  echo "${c_cyn}公网 ${ip4:-?}${ip6:+ / $ip6}${dom:+  域名 $dom}${c_off}"
+  echo "${c_cyn}机器 $(machine_name)  公网 ${ip4:-?}${ip6:+ / $ip6}${dom:+  域名 $dom}${c_off}"
   local keys; keys="$(installed_keys)"
   if [[ -n "$keys" ]]; then
     local line="" k
@@ -2214,6 +2232,8 @@ menu() {
     echo "${c_cyn}第一次使用，选一种开始方式：${c_off}"
     echo "  ${c_yel}1)${c_off} 推荐三件套（VLESS + Hysteria2 + AnyTLS，新手选这个）"
     echo "  ${c_yel}2)${c_off} 自己挑协议  ${c_yel}3)${c_off} 从备份恢复  ${c_yel}0)${c_off} 进完整菜单"
+    local _mn; _mn="$(ask '给这台机器起个名字（商家名等，回车用主机名）：')"
+    [[ -n "$_mn" ]] && state_set_str '.machine_name' "$_mn"
     local w; w="$(ask '选择 [1] ')"; w="${w:-1}"
     case "$w" in
       1) echo '有域名吗？填已解析到本机的域名自动申请证书；没有直接回车，先自签能用。'; PM_DOMAIN="$(ask '域名（回车跳过）：')"; export PM_DOMAIN; PM_WIZARD=1; printf 'rec\n\n' | menu ;;
