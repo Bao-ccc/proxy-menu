@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.4.24"
+SCRIPT_VERSION="0.4.25"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -1787,13 +1787,59 @@ remove_proto() {
   cp "$PM_STATE" "$PM_HOME/state-before-delete.json"; proto_del "$k"; apply_all && ok "已删除 ${PROTO_NAMES[$k]:-$k}（旧链接失效，订阅已刷新；误删可恢复 state-before-delete.json）"
 }
 change_port() {
-  local k net port; k="$(pick_installed)" || return 1
-  net="$(proto_get "$k" net)"
-  port="$(ask_port "$net" "${PROTO_NAMES[$k]:-$k}")" || return 1
+  local k net port hop="" hop_set=0; k="$(pick_installed)" || return 1
+  net="$(proto_get "$k" net)"; port="$(proto_get "$k" port)"
+  if [[ "$k" == "hysteria2" ]]; then
+    echo "当前主端口 $port，跳跃范围 $(state_get '.protocols.hysteria2.hop' || true)"
+    echo "1) 改主端口  2) 改跳跃范围  3) 都改  0) 返回"
+    local _c; _c="$(ask '选择：')"
+    case "$_c" in
+      1) port="$(ask_port "$net" "Hysteria2")" || return 1 ;;
+      2|3)
+        [[ "$_c" == "3" ]] && { port="$(ask_port "$net" "Hysteria2")" || return 1; }
+        hop="$(ask '跳跃范围（如 20000-30000，r=随机，0=关闭跳跃，回车取消）：')"
+        [[ -n "$hop" ]] || { info "已取消"; return 0; }
+        if [[ "$hop" == "0" ]]; then hop=""; hop_set=1
+        elif [[ "$hop" == "r" ]]; then
+          local tries=0 hs he up bad
+          while (( tries < 20 )); do
+            hs=$((RANDOM%15000+20000)); he=$((hs + RANDOM%5000 + 5000)); bad=0
+            for up in $(jq -r '.protocols[].port' "$PM_STATE") $(ss -ulnH 2>/dev/null | awk '{print $5}' | grep -oE '[0-9]+$' | sort -u); do
+              (( up >= hs && up <= he )) && bad=1
+            done
+            [[ "$bad" == "0" ]] && break; tries=$((tries+1))
+          done
+          [[ "$bad" == "1" ]] && { err "随机跳跃段多次重叠，请手动填范围"; return 1; }
+          hop="$hs-$he"; hop_set=1
+        elif [[ "$hop" =~ ^([0-9]+)-([0-9]+)$ ]]; then
+          local hs="${BASH_REMATCH[1]}" he="${BASH_REMATCH[2]}" up overlap=0
+          if (( hs < 10000 || he > 65535 || hs >= he || he - hs > 20000 )); then
+            err "跳跃范围不合法（需 10000-65535 内、跨度不超过 20000）"; return 1
+          fi
+          for up in $(jq -r '.protocols[].port' "$PM_STATE") $(ss -ulnH 2>/dev/null | awk '{print $5}' | grep -oE '[0-9]+$' | sort -u); do
+            (( up >= hs && up <= he )) && overlap=1
+          done
+          [[ "$overlap" == "1" ]] && { err "跳跃范围与已装协议端口重叠，换一段"; return 1; }
+          hop_set=1
+        else err "格式不对，如 20000-30000"; return 1; fi ;;
+      0) return 0 ;;
+      *) err "选择无效"; return 1 ;;
+    esac
+  else
+    port="$(ask_port "$net" "${PROTO_NAMES[$k]:-$k}")" || return 1
+  fi
   cp "$PM_STATE" "$PM_HOME/state-before-change.json"
   local tmp; tmp="$(mktemp)"
-  jq --arg k "$k" --argjson p "$port" '.protocols[$k].port = $p' "$PM_STATE" >"$tmp" \
-    && mv "$tmp" "$PM_STATE" && chmod 600 "$PM_STATE"
+  if [[ "$hop_set" == "1" ]]; then
+    if [[ -n "$hop" ]]; then
+      jq --arg k "$k" --argjson p "$port" --arg hop "$hop" '.protocols[$k].port = $p | .protocols[$k].hop = $hop' "$PM_STATE" >"$tmp"
+    else
+      jq --arg k "$k" --argjson p "$port" '.protocols[$k].port = $p | del(.protocols[$k].hop)' "$PM_STATE" >"$tmp"
+    fi
+  else
+    jq --arg k "$k" --argjson p "$port" '.protocols[$k].port = $p' "$PM_STATE" >"$tmp"
+  fi
+  mv "$tmp" "$PM_STATE" && chmod 600 "$PM_STATE"
   if apply_all; then ok "端口已改为 $port，记得更新客户端和安全组"; show_nodes
   else cp "$PM_HOME/state-before-change.json" "$PM_STATE"; apply_all; err "改端口失败，已回滚原端口"; return 1; fi
 }
