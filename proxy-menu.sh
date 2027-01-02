@@ -5,7 +5,7 @@
 # 目标系统：Debian 12/13（amd64/arm64）。核心用官方发布版，自动追最新版 + 校验摘要。
 set -uo pipefail
 
-SCRIPT_VERSION="0.4.22"
+SCRIPT_VERSION="0.4.23"
 XRAY_VERSION="${XRAY_VERSION:-}"         # 留空=自动取最新稳定版
 XRAY_FALLBACK="26.11.9"        # API 拿不到最新稳定版时的兜底
 SINGBOX_VERSION="${SINGBOX_VERSION:-}"   # 留空=安装/更新时自动取 GitHub 最新版（含 beta，用户追更快）
@@ -1435,7 +1435,7 @@ EOF
     alpn: [h3]
     obfs: salamander
     obfs-password: $(jq -r .obfs_password <<<"$p")
-$( [[ -n "$(jq -r '.hop // empty' <<<"$p")" ]] && printf '    ports: "%s"\n' "$(jq -r .hop <<<"$p")" )
+$( [[ -n "$(jq -r '.hop // empty' <<<"$p")" ]] && printf '    ports: "%s"\n    hop-interval: 30\n' "$(jq -r .hop <<<"$p")" )
 EOF
   fi
   if proto_exists anytls; then local p; p="$(jq -c .protocols.anytls "$PM_STATE")"
@@ -1575,7 +1575,7 @@ EOF
   if proto_exists sudoku; then
     local sp; sp="$(jq -c .protocols.sudoku "$PM_STATE")"
     cat <<EOF
-  - name: Sudoku
+  - name: PM-Sudoku
     type: sudoku
     server: $host
     port: $(jq -r .port <<<"$sp")
@@ -1942,7 +1942,7 @@ selftest() {
     -days 1 -subj "/CN=node.example.com" >/dev/null 2>&1
   proto_set vless_vision '{"net":"tcp","port":23456,"uuid":"11111111-2222-3333-4444-555555555555","private_key":"OLvfs6c8KctMZd7333Rwp3u9sMvEAxC5ugtdKgxMZn4","public_key":"lFfM2tpf4dvXFkrGrj1Mt-tTLsHn6vO_OVK49z1H8jE","short_id":"0123456789abcdef","target":"www.samsung.com","path":"/abcd"}'
   proto_set vless_xhttp '{"net":"tcp","port":23457,"uuid":"11111111-2222-3333-4444-555555555556","private_key":"OLvfs6c8KctMZd7333Rwp3u9sMvEAxC5ugtdKgxMZn4","public_key":"lFfM2tpf4dvXFkrGrj1Mt-tTLsHn6vO_OVK49z1H8jE","short_id":"0123456789abcde0","target":"dl.google.com","path":"/ef01"}'
-  proto_set hysteria2 '{"net":"udp","port":23458,"password":"testpass123"}'
+  proto_set hysteria2 '{"net":"udp","port":23458,"password":"testpass123","obfs_password":"obfspass123","hop":"20000-30000"}'
   proto_set anytls '{"net":"tcp","port":23459,"password":"testpass123"}'
   proto_set trojan '{"net":"tcp","port":23460,"password":"testpass123"}'
   proto_set shadowsocks '{"net":"both","port":23461,"method":"2022-blake3-aes-128-gcm","password":"MDEyMzQ1Njc4OWFiY2RlZg=="}'
@@ -1957,6 +1957,7 @@ selftest() {
   proto_set naive '{"net":"tcp","port":23470,"username":"user","password":"testpass123"}'
 
   proto_set masque '{"net":"udp","port":23471,"username":"user","password":"testpass123"}'
+  proto_set sudoku '{"net":"both","port":23472,"user_private":"userprivkey123","server_public":"serverpubkey456"}'
   gen_xray_config && jq -e '.inbounds | length == 1' "$PM_HOME/xray.json" >/dev/null \
     && ok "xray.json 生成正确（仅 XHTTP 1 个入站）" || { err "xray.json 失败"; return 1; }
   gen_singbox_config && jq -e '.inbounds | length == 13' "$PM_HOME/singbox.json" >/dev/null \
@@ -1966,8 +1967,13 @@ selftest() {
   port_in_use tcp 23456 && ok "端口占用检测（状态内）正确" || { err "端口检测失败"; return 1; }
   local rp; rp="$(random_port tcp)"
   [[ "$rp" =~ ^[0-9]+$ ]] && (( rp >= 10000 )) && ok "随机端口 $rp" || { err "随机端口失败"; return 1; }
-  show_nodes </dev/null
-  show_mihomo
+  local nodes_out mihomo_out
+  nodes_out="$(show_nodes </dev/null)"; echo "$nodes_out"
+  mihomo_out="$(show_mihomo 2>/dev/null)"; echo "$mihomo_out"
+  grep -q 'mport=20000-30000' <<<"$nodes_out" && grep -q 'udp_mode=on' <<<"$nodes_out" \
+    && grep -q 'ports: "20000-30000"' <<<"$mihomo_out" && grep -q 'hop-interval: 30' <<<"$mihomo_out" \
+    && grep -q 'udp-mode: on' <<<"$mihomo_out" && grep -qE 'name: .+-Sudoku$' <<<"$mihomo_out" \
+    && ok "节点链接与 mihomo 片段字段完整（Hy2 跳跃/Sudoku）" || { err "链接/片段字段缺失"; return 1; }
   ok "自测通过"
 }
 
